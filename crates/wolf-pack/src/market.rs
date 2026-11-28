@@ -1,0 +1,292 @@
+//! Generate a distribution's marketplaces, plugin manifests and install guide.
+//!
+//! A distribution folder holds `hub.json` and one folder per plugin. From them this
+//! writes `.claude-plugin/marketplace.json` (every plugin), `.agents/plugins/
+//! marketplace.json` (only plugins Codex can run), each plugin's
+//! `.claude-plugin/plugin.json` and root `plugin.json` (the Codex display fields), and
+//! `INSTALL.md`. Every one of them is generated, so the two marketplaces, the two
+//! manifests of a plugin and the Codex sparse-add list cannot disagree.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use serde_json::{Value, json};
+
+use crate::client::Client;
+
+/// Distribution-relative path → file contents.
+pub type Files = BTreeMap<String, String>;
+
+/// What a plugin carries. Only Claude Code runs hooks and output styles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Content {
+    Skills,
+    Hooks,
+    OutputStyle,
+}
+
+impl Content {
+    fn parse(value: &str) -> Option<Content> {
+        match value {
+            "skills" => Some(Content::Skills),
+            "hooks" => Some(Content::Hooks),
+            "output-style" => Some(Content::OutputStyle),
+            _ => None,
+        }
+    }
+
+    /// Whether `client` can run this content.
+    #[must_use]
+    pub fn runs_in(self, client: Client) -> bool {
+        match self {
+            Content::Skills => true,
+            Content::Hooks | Content::OutputStyle => client.runs_hooks(),
+        }
+    }
+}
+
+/// One plugin as `hub.json` describes it.
+#[derive(Debug, Clone)]
+pub struct Plugin {
+    pub name: String,
+    pub display_name: String,
+    pub version: String,
+    pub description: String,
+    pub category: String,
+    pub audience: String,
+    pub contains: Vec<Content>,
+}
+
+impl Plugin {
+    /// Whether every part of the plugin runs in `client`.
+    #[must_use]
+    pub fn runs_in(&self, client: Client) -> bool {
+        self.contains.iter().all(|c| c.runs_in(client))
+    }
+}
+
+/// A distribution: one marketplace and its plugins.
+#[derive(Debug, Clone)]
+pub struct Hub {
+    /// The marketplace id: the suffix in `<plugin>@<name>`, and Claude's heading.
+    pub name: String,
+    /// Codex's marketplace title.
+    pub display_name: String,
+    pub owner: String,
+    /// The git URL people add the marketplace from.
+    pub repository: String,
+    pub brand_color: String,
+    pub plugins: Vec<Plugin>,
+}
+
+/// Read `hub.json` from a distribution folder.
+pub fn load(dist: &Path) -> Result<Hub, String> {
+    let path = dist.join("hub.json");
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let json: Value =
+        serde_json::from_str(&text).map_err(|e| format!("{} is not JSON: {e}", path.display()))?;
+    let at = |v: &Value, key: &str, what: &str| -> Result<String, String> {
+        v.get(key)
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| format!("{}: {what} has no \"{key}\"", path.display()))
+    };
+
+    let mut plugins = Vec::new();
+    for plugin in json
+        .get("plugins")
+        .and_then(Value::as_array)
+        .ok_or_else(|| format!("{}: no \"plugins\" list", path.display()))?
+    {
+        let name = at(plugin, "name", "a plugin")?;
+        let what = format!("plugin {name}");
+        let contains = plugin
+            .get("contains")
+            .and_then(Value::as_array)
+            .ok_or_else(|| format!("{}: {what} has no \"contains\"", path.display()))?
+            .iter()
+            .map(|c| {
+                c.as_str().and_then(Content::parse).ok_or_else(|| {
+                    format!(
+                        "{}: {what} contains {c}, not skills, hooks or output-style",
+                        path.display()
+                    )
+                })
+            })
+            .collect::<Result<_, _>>()?;
+        plugins.push(Plugin {
+            display_name: at(plugin, "display_name", &what)?,
+            version: at(plugin, "version", &what)?,
+            description: at(plugin, "description", &what)?,
+            category: at(plugin, "category", &what)?,
+            audience: at(plugin, "audience", &what)?,
+            contains,
+            name,
+        });
+    }
+
+    Ok(Hub {
+        name: at(&json, "name", "the hub")?,
+        display_name: at(&json, "display_name", "the hub")?,
+        owner: at(&json, "owner", "the hub")?,
+        repository: at(&json, "repository", "the hub")?,
+        brand_color: at(&json, "brand_color", "the hub")?,
+        plugins,
+    })
+}
+
+/// Every generated file for `hub`.
+#[must_use]
+pub fn generate(hub: &Hub) -> Files {
+    let mut files = Files::new();
+    let codex: Vec<&Plugin> = hub
+        .plugins
+        .iter()
+        .filter(|p| p.runs_in(Client::Codex))
+        .collect();
+
+    files.insert(
+        ".claude-plugin/marketplace.json".into(),
+        pretty(&json!({
+            "name": hub.name,
+            "owner": { "name": hub.owner },
+            "description": format!("{}: every plugin this hub publishes.", hub.display_name),
+            "plugins": hub.plugins.iter().map(|p| json!({
+                "name": p.name,
+                "source": format!("./{}", p.name),
+                "category": p.category,
+            })).collect::<Vec<_>>(),
+        })),
+    );
+
+    files.insert(
+        ".agents/plugins/marketplace.json".into(),
+        pretty(&json!({
+            "name": hub.name,
+            "interface": { "displayName": hub.display_name },
+            "plugins": codex.iter().map(|p| json!({
+                "name": p.name,
+                "source": { "source": "local", "path": format!("./{}", p.name) },
+                "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
+                "category": p.category,
+            })).collect::<Vec<_>>(),
+        })),
+    );
+
+    for plugin in &hub.plugins {
+        files.insert(
+            format!("{}/.claude-plugin/plugin.json", plugin.name),
+            pretty(&json!({
+                "name": plugin.name,
+                "displayName": plugin.display_name,
+                "version": plugin.version,
+                "description": plugin.description,
+                "author": { "name": hub.owner },
+            })),
+        );
+        if plugin.runs_in(Client::Codex) {
+            files.insert(
+                format!("{}/plugin.json", plugin.name),
+                pretty(&json!({
+                    "name": plugin.name,
+                    "version": plugin.version,
+                    "description": plugin.description,
+                    "extensions": { "com.openai": { "interface": {
+                        "displayName": plugin.display_name,
+                        "shortDescription": plugin.description,
+                        "developerName": hub.owner,
+                        "category": plugin.category,
+                        "brandColor": hub.brand_color,
+                    } } },
+                })),
+            );
+        }
+    }
+
+    files.insert("INSTALL.md".into(), install_guide(hub, &codex));
+    files
+}
+
+fn install_guide(hub: &Hub, codex: &[&Plugin]) -> String {
+    let mut lines = vec![
+        format!("# Installing {}", hub.display_name),
+        String::new(),
+        "Generated by `pack market`; do not edit by hand.".into(),
+        String::new(),
+        "| Plugin | For | Claude Code | Codex |".into(),
+        "|---|---|---|---|".into(),
+    ];
+    for plugin in &hub.plugins {
+        let codex_cell = if plugin.runs_in(Client::Codex) {
+            format!("`codex plugin add {}@{}`", plugin.name, hub.name)
+        } else {
+            "not offered: runs hooks or an output style".to_string()
+        };
+        lines.push(format!(
+            "| {} | {} | `/plugin install {}@{}` | {codex_cell} |",
+            plugin.display_name, plugin.audience, plugin.name, hub.name
+        ));
+    }
+    lines.extend([
+        String::new(),
+        format!(
+            "Claude Desktop Chat and Cowork: Customize → Plugins → {}.",
+            hub.name
+        ),
+        String::new(),
+        "Add the marketplace to Claude Code once:".into(),
+        String::new(),
+        "```sh".into(),
+        format!("claude plugin marketplace add {}", hub.repository),
+        "```".into(),
+        String::new(),
+        "Codex clones a marketplace with a 30-second limit, so add it with only the folders it needs:"
+            .into(),
+        String::new(),
+        "```sh".into(),
+    ]);
+    let mut sparse = format!(
+        "codex plugin marketplace add {} --sparse .agents/plugins",
+        hub.repository
+    );
+    for plugin in codex {
+        sparse = format!("{sparse} \\\n  --sparse {}", plugin.name);
+    }
+    lines.extend([sparse, "```".into(), String::new()]);
+    lines.join("\n")
+}
+
+/// Write `files` under `dist`.
+pub fn write(dist: &Path, files: &Files) -> Result<(), String> {
+    for (relative, text) in files {
+        let path = dist.join(relative);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+        }
+        std::fs::write(&path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    }
+    Ok(())
+}
+
+/// Each generated file that is missing under `dist` or differs from `files`.
+#[must_use]
+pub fn check(dist: &Path, files: &Files) -> Vec<String> {
+    files
+        .iter()
+        .filter_map(
+            |(relative, text)| match std::fs::read_to_string(dist.join(relative)) {
+                Err(_) => Some(format!("missing: {relative}")),
+                Ok(found) if &found != text => Some(format!("stale: {relative}")),
+                Ok(_) => None,
+            },
+        )
+        .collect()
+}
+
+fn pretty(value: &Value) -> String {
+    let mut text = serde_json::to_string_pretty(value).unwrap_or_default();
+    text.push('\n');
+    text
+}

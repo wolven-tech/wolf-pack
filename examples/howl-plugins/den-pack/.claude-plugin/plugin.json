@@ -1,0 +1,9 @@
+{
+  "author": {
+    "name": "Howl Pack"
+  },
+  "description": "Workspace lints for Rust repositories, with the allowance rules they follow.",
+  "displayName": "Den: lint",
+  "name": "den-pack",
+  "version": "0.1.0"
+}

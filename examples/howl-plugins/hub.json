@@ -1,0 +1,36 @@
+{
+  "name": "howl",
+  "display_name": "Howl Skills Hub",
+  "owner": "Howl Pack",
+  "repository": "git@example.com:howl-pack/howl-plugins.git",
+  "brand_color": "#2B4C7E",
+  "plugins": [
+    {
+      "name": "trail-pack",
+      "display_name": "Trail notes",
+      "version": "0.1.0",
+      "description": "Meeting write-ups: decisions, owners and dates from a transcript.",
+      "category": "Productivity",
+      "audience": "everyone",
+      "contains": ["skills"]
+    },
+    {
+      "name": "den-pack",
+      "display_name": "Den: lint",
+      "version": "0.1.0",
+      "description": "Workspace lints for Rust repositories, with the allowance rules they follow.",
+      "category": "Coding",
+      "audience": "developers",
+      "contains": ["skills"]
+    },
+    {
+      "name": "howl-guard",
+      "display_name": "Howl guard",
+      "version": "0.1.0",
+      "description": "Asks before an agent pushes to a protected branch.",
+      "category": "Coding",
+      "audience": "developers",
+      "contains": ["hooks"]
+    }
+  ]
+}

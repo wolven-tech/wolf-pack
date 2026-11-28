@@ -1,0 +1,9 @@
+{
+  "author": {
+    "name": "Howl Pack"
+  },
+  "description": "Asks before an agent pushes to a protected branch.",
+  "displayName": "Howl guard",
+  "name": "howl-guard",
+  "version": "0.1.0"
+}

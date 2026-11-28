@@ -1,0 +1,9 @@
+{
+  "author": {
+    "name": "Howl Pack"
+  },
+  "description": "Meeting write-ups: decisions, owners and dates from a transcript.",
+  "displayName": "Trail notes",
+  "name": "trail-pack",
+  "version": "0.1.0"
+}

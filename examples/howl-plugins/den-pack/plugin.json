@@ -1,0 +1,16 @@
+{
+  "description": "Workspace lints for Rust repositories, with the allowance rules they follow.",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "brandColor": "#2B4C7E",
+        "category": "Coding",
+        "developerName": "Howl Pack",
+        "displayName": "Den: lint",
+        "shortDescription": "Workspace lints for Rust repositories, with the allowance rules they follow."
+      }
+    }
+  },
+  "name": "den-pack",
+  "version": "0.1.0"
+}

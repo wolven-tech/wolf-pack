@@ -1,0 +1,24 @@
+{
+  "description": "Howl Skills Hub: every plugin this hub publishes.",
+  "name": "howl",
+  "owner": {
+    "name": "Howl Pack"
+  },
+  "plugins": [
+    {
+      "category": "Productivity",
+      "name": "trail-pack",
+      "source": "./trail-pack"
+    },
+    {
+      "category": "Coding",
+      "name": "den-pack",
+      "source": "./den-pack"
+    },
+    {
+      "category": "Coding",
+      "name": "howl-guard",
+      "source": "./howl-guard"
+    }
+  ]
+}

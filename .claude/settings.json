@@ -1,0 +1,32 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          { "type": "command", "command": "$CLAUDE_PROJECT_DIR/.claude/hooks/commit-hook.sh", "timeout": 5 },
+          { "type": "command", "command": "$CLAUDE_PROJECT_DIR/.claude/hooks/claude-guard.sh infra-guard", "timeout": 10 },
+          { "type": "command", "command": "$CLAUDE_PROJECT_DIR/.claude/hooks/claude-guard.sh bash-hygiene", "timeout": 5 },
+          { "type": "command", "command": "$CLAUDE_PROJECT_DIR/.claude/hooks/claude-guard.sh pr-guard", "timeout": 10 }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          { "type": "command", "command": "$CLAUDE_PROJECT_DIR/.claude/hooks/claude-guard.sh comment-hygiene", "timeout": 5 }
+        ]
+      }
+    ]
+  },
+  "permissions": {
+    "allow": [
+      "Bash(task check:*)",
+      "Bash(task fmt:*)",
+      "Bash(task clippy:*)",
+      "Bash(task test:*)",
+      "Bash(cargo run -q -- :*)"
+    ]
+  }
+}

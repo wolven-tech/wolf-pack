@@ -1,0 +1,16 @@
+{
+  "description": "Meeting write-ups: decisions, owners and dates from a transcript.",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "brandColor": "#2B4C7E",
+        "category": "Productivity",
+        "developerName": "Howl Pack",
+        "displayName": "Trail notes",
+        "shortDescription": "Meeting write-ups: decisions, owners and dates from a transcript."
+      }
+    }
+  },
+  "name": "trail-pack",
+  "version": "0.1.0"
+}

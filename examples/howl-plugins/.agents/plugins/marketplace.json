@@ -1,0 +1,32 @@
+{
+  "interface": {
+    "displayName": "Howl Skills Hub"
+  },
+  "name": "howl",
+  "plugins": [
+    {
+      "category": "Productivity",
+      "name": "trail-pack",
+      "policy": {
+        "authentication": "ON_INSTALL",
+        "installation": "AVAILABLE"
+      },
+      "source": {
+        "path": "./trail-pack",
+        "source": "local"
+      }
+    },
+    {
+      "category": "Coding",
+      "name": "den-pack",
+      "policy": {
+        "authentication": "ON_INSTALL",
+        "installation": "AVAILABLE"
+      },
+      "source": {
+        "path": "./den-pack",
+        "source": "local"
+      }
+    }
+  ]
+}

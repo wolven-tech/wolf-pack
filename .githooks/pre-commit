@@ -1,0 +1,18 @@
+#!/usr/bin/env sh
+# Refuse a staged private key, then run every CI step. Installed by `task hooks`.
+# Branch protection is not available on this plan, so this hook and pre-push are
+# the only checks that can block a change; never bypass them.
+set -eu
+
+# Scan file contents, not patch text, and test the captured names rather than the
+# pipe's exit status, which xargs masks.
+matches=$(git diff --cached --name-only --diff-filter=ACM -z -- \
+  | xargs -0 grep -lEI -- '-----BEGIN (RSA|DSA|EC|OPENSSH|PGP) PRIVATE KEY-----' 2>/dev/null || true)
+if [ -n "$matches" ]; then
+  echo "$matches" >&2
+  echo "pre-commit: private key in staged files (above). Unstage it: git reset HEAD <file>" >&2
+  exit 1
+fi
+
+# The 5-minute ceiling: a hung step is killed, never waited on.
+timeout -k 15 300 task check

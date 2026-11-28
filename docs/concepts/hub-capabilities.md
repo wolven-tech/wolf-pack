@@ -161,7 +161,7 @@ from the catalogue, so they cannot drift from it or from each other.
 
 A plugin that ships skills from a repository carries copies, because organisation sync delivers
 only committed files. The copies mirror the installed layout (skills beside the rules they link),
-so links work unrewritten; a link out of the bundle fails the build; a freshness check fails CI
+so links work unrewritten; a link out of the bundle fails the build; a freshness check fails
 when a copy differs from its source. A changed copy needs a version bump to reach installs.
 
 **wolf-pack:** bundling is a build step over the catalogue's releases, and the freshness check is
@@ -203,8 +203,9 @@ Checks the first hub needed, each from a real failure:
 - every skill link resolves in the installed layout;
 - bundles match their sources;
 - a changed plugin raises its version;
-- every check is actually wired into CI. Two checks once existed only in a local "run all"
-  target and never ran in CI, which let a broken marketplace reach the trunk.
+- every check is wired into whatever actually runs. Two checks once existed only in a local
+  "run all" target that the pipeline never called, which let a broken marketplace reach the trunk.
 
-**wolf-pack:** most of these become impossible by construction (generated files), and the rest are
+**wolf-pack:** runs no CI; `task check` and the git hooks are the gates. Most of these become
+impossible by construction (generated files), and the rest are
 gates from the first commit.

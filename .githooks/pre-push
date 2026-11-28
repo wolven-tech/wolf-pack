@@ -1,0 +1,53 @@
+#!/usr/bin/env sh
+# PR-only policy: refuse any push to main or master, judged by the REMOTE ref, so a
+# branch whose upstream is origin/main cannot land there through a bare `git push`.
+# Also refuse pushing a branch whose PR already merged: the branch is dead and its
+# commits would reach nothing. And, since main merges by rebase, refuse a branch
+# carrying more than one commit by the same author. This repo runs no CI, so these
+# hooks are the only checks. Installed by `task hooks`.
+set -eu
+
+remote="$1"
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  case "$remote_ref" in
+    refs/heads/main | refs/heads/master)
+      branch="${remote_ref#refs/heads/}"
+      cur="$(git branch --show-current)"
+      echo "pre-push: refusing to push to ${remote}/${branch}; main takes changes by PR only." >&2
+      if [ -n "$cur" ] && [ "$cur" != "$branch" ]; then
+        echo "  '${cur}' is pushing to '${branch}', likely a wrong upstream:" >&2
+        echo "  git push -u origin ${cur}:${cur}" >&2
+      fi
+      exit 1
+      ;;
+    refs/heads/*)
+      branch="${remote_ref#refs/heads/}"
+      # Fails open only when gh is missing or cannot answer.
+      if command -v gh >/dev/null 2>&1; then
+        state=$(timeout 8 gh pr list --head "$branch" --state merged --json number --jq 'length' 2>/dev/null || echo 0)
+        if [ "${state:-0}" != "0" ]; then
+          echo "pre-push: the PR for '${branch}' already merged; the branch is dead." >&2
+          echo "  Start a new branch from origin/main for this change." >&2
+          exit 1
+        fi
+      fi
+      # One commit per author: count authors on the commits main does not have yet.
+      if [ "$local_sha" != "0000000000000000000000000000000000000000" ]; then
+        base=$(git merge-base origin/main "$local_sha" 2>/dev/null || true)
+        if [ -n "$base" ]; then
+          over=$(git log --format='%ae' "$base..$local_sha" | sort | uniq -c | awk '$1 > 1')
+          if [ -n "$over" ]; then
+            echo "pre-push: one commit per author on a PR; this branch has:" >&2
+            echo "$over" >&2
+            echo "  Collapse your own commits:" >&2
+            echo "  git reset --soft \"\$(git merge-base origin/main HEAD)\" && git commit" >&2
+            exit 1
+          fi
+        fi
+      fi
+      ;;
+  esac
+done
+
+exit 0

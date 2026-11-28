@@ -1,8 +1,15 @@
 version: "3"
 
+# This repo runs no CI: these tasks, through the git hooks, are every check there is.
+
 tasks:
+  hooks:
+    desc: Use .githooks for this clone (pre-commit runs task check; pre-push refuses main, dead branches and a second commit per author)
+    cmds:
+      - git config core.hooksPath .githooks
+
   check:
-    desc: Every CI step - fmt, clippy -D warnings, tests
+    desc: Every check - fmt, clippy -D warnings, tests
     cmds:
       - task: fmt
       - task: clippy
@@ -22,3 +29,9 @@ tasks:
     desc: the workspace tests
     cmds:
       - cargo test --locked --workspace
+
+  pr:
+    desc: 'Open the PR for this branch after checking its title, e.g. task pr -- "feat(t-762f25): entry types"'
+    cmds:
+      - sh .githooks/check-pr-title "{{.CLI_ARGS}}"
+      - gh pr create --base main --title "{{.CLI_ARGS}}" --fill
