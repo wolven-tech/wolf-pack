@@ -1,0 +1,14 @@
+# The pack CLI: builds a skill hub from a source of skills.
+[package]
+name = "wolf-pack"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "pack"
+path = "src/main.rs"
+
+[lints]
+workspace = true
