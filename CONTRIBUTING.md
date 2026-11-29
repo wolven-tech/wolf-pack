@@ -5,7 +5,8 @@
 ```bash
 task hooks   # once per clone: pre-commit runs task check, pre-push refuses main
 task check   # cargo fmt --check, clippy -D warnings, tests
-task demo    # the whole hub end to end; needs a local Prime and a signed-in claude
+task demo        # the whole hub end to end in Claude Code; needs a local Prime and a signed-in claude
+task demo:codex  # the same in Codex; needs a signed-in codex
 ```
 
 The toolchain is pinned in `rust-toolchain.toml`.

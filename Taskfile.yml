@@ -31,21 +31,82 @@ tasks:
       - cargo test --locked --workspace
 
   demo:
-    desc: "End to end, from scratch in a temp dir: submit, review, define, bundle, market, index, then a Claude Code session finds and installs trail-pack and a second one uses it. Needs a local Prime on :3905 and a signed-in claude"
+    desc: "End to end in Claude Code, from scratch in a temp dir: build the hub (demo:hub), then one session finds and installs trail-pack and a second uses it. Needs a local Prime on :3905 and a signed-in claude"
     silent: true
     vars:
       DEMO:
         sh: mktemp -d -t wolf-pack-demo
       BIN: "{{.ROOT_DIR}}/target/debug"
       PROJECT: "{{.DEMO}}/project"
-      PACK: env -C {{.DEMO}}/project {{.ROOT_DIR}}/target/debug/pack
       ASK: "Is there a Howl Skills Hub skill for writing up the meeting we just had? If one fits, you have my yes to install it, into this project only (add --scope project to the install command)."
       USE: "Write up the meeting in standup.txt. Reply with the write-up and do not edit any file. Name the skill you used."
     preconditions:
-      - sh: curl -sf -o /dev/null http://localhost:3905/health
-        msg: "No Prime on :3905. Start one: allsource-prime --mode http --data-dir ~/.prime/wolf-pack --port 3905"
       - sh: command -v claude
         msg: "claude is not on PATH"
+    cmds:
+      - task: demo:hub
+        vars: { DEMO: "{{.DEMO}}" }
+      - echo "== 4. add the hub to Claude Code, this project only"
+      - defer: env -C {{.PROJECT}} claude plugin marketplace remove howl
+      - env -C {{.PROJECT}} claude plugin marketplace add {{.DEMO}}/dist --scope project
+      - defer: env -C {{.PROJECT}} claude plugin uninstall howl-router@howl --scope project
+      - env -C {{.PROJECT}} claude plugin install howl-router@howl --scope project
+      - echo "== 5. session one - find a skill and install it"
+      - defer: env -C {{.PROJECT}} claude plugin uninstall trail-pack@howl --scope project
+      - env -C {{.PROJECT}} PATH="{{.BIN}}:$PATH" timeout 280 claude -p "{{.ASK}}" --allowedTools "Bash(pack route:*)" "Bash(git rev-parse:*)" "Bash(claude plugin install:*)" Skill
+      - echo "== 6. session two - use it"
+      - env -C {{.PROJECT}} timeout 280 claude -p "{{.USE}}" --allowedTools Read Skill
+
+  demo:codex:
+    desc: "End to end in Codex: build the hub (demo:hub), add it to Codex, then one codex exec finds and installs trail-pack and a second uses it. Codex has no project scope, so the marketplace goes into the user's Codex and is removed at the end. Needs a local Prime on :3905 and a signed-in codex"
+    silent: true
+    vars:
+      DEMO:
+        sh: mktemp -d -t wolf-pack-codex
+      BIN: "{{.ROOT_DIR}}/target/debug"
+      PROJECT: "{{.DEMO}}/project"
+      CODEX_HOME_DIR:
+        sh: echo "${CODEX_HOME:-$HOME/.codex}"
+      MODEL: '{{.MODEL | default "gpt-5.6-sol"}}'
+      EXEC: codex exec -m {{.MODEL}} --ephemeral --skip-git-repo-check -C {{.DEMO}}/project -c sandbox_workspace_write.network_access=true
+      ASK: "Is there a Howl Skills Hub skill for writing up the meeting we just had? If one fits, you have my yes to install it."
+      USE: "Write up the meeting in standup.txt. Reply with the write-up and do not edit any file. Name the skill you used."
+    preconditions:
+      - sh: command -v codex
+        msg: "codex is not on PATH"
+      - sh: "codex plugin marketplace list | grep -c '^howl ' | grep -qx 0"
+        msg: "a howl marketplace is already in this Codex; remove it first: codex plugin marketplace remove howl"
+    cmds:
+      - task: demo:hub
+        vars: { DEMO: "{{.DEMO}}" }
+      - echo "== 4. add the hub to Codex"
+      - defer: rmdir {{.CODEX_HOME_DIR}}/plugins/cache/howl || true
+      - defer: codex plugin marketplace remove howl
+      - codex plugin marketplace add {{.DEMO}}/dist >/dev/null
+      - defer: codex plugin remove howl-router@howl
+      - codex plugin add howl-router@howl >/dev/null
+      - echo "added marketplace howl and plugin howl-router@howl"
+      - echo "== 5. session one - find a skill and install it"
+      - defer: codex plugin remove trail-pack@howl
+      - PATH="{{.BIN}}:$PATH" timeout 280 {{.EXEC}} --sandbox workspace-write --add-dir {{.CODEX_HOME_DIR}} -o {{.DEMO}}/ask.md "{{.ASK}}" 2>{{.DEMO}}/ask.log >/dev/null
+      - cat {{.DEMO}}/ask.md
+      - echo
+      - echo "== 6. session two - use it"
+      - timeout 280 {{.EXEC}} --sandbox read-only -o {{.DEMO}}/use.md "{{.USE}}" 2>{{.DEMO}}/use.log >/dev/null
+      - cat {{.DEMO}}/use.md
+      - echo
+
+  demo:hub:
+    desc: "The hub both demos use, built from nothing in DEMO: submit, review, define, bundle, market (diffed against examples/howl-plugins), index"
+    silent: true
+    requires:
+      vars: [DEMO]
+    vars:
+      PROJECT: "{{.DEMO}}/project"
+      PACK: env -C {{.DEMO}}/project {{.ROOT_DIR}}/target/debug/pack
+    preconditions:
+      - sh: curl -sf -o /dev/null http://localhost:3905/health
+        msg: "No Prime on :3905. Start one: allsource-prime --mode http --data-dir ~/.prime/wolf-pack --port 3905"
     cmds:
       - cargo build --locked -q -p wolf-pack
       - echo "demo in {{.DEMO}}"
@@ -71,33 +132,40 @@ tasks:
       - "{{.PACK}} market ../dist"
       - diff -r -x events.jsonl {{.DEMO}}/dist examples/howl-plugins
       - "{{.PACK}} index"
-      - echo "== 4. add the hub to Claude Code, this project only"
-      - defer: env -C {{.PROJECT}} claude plugin marketplace remove howl
-      - env -C {{.PROJECT}} claude plugin marketplace add {{.DEMO}}/dist --scope project
-      - defer: env -C {{.PROJECT}} claude plugin uninstall howl-router@howl --scope project
-      - env -C {{.PROJECT}} claude plugin install howl-router@howl --scope project
-      - echo "== 5. session one - find a skill and install it"
-      - defer: env -C {{.PROJECT}} claude plugin uninstall trail-pack@howl --scope project
-      - env -C {{.PROJECT}} PATH="{{.BIN}}:$PATH" timeout 280 claude -p "{{.ASK}}" --allowedTools "Bash(pack route:*)" "Bash(git rev-parse:*)" "Bash(claude plugin install:*)" Skill
-      - echo "== 6. session two - use it"
-      - env -C {{.PROJECT}} timeout 280 claude -p "{{.USE}}" --allowedTools Read Skill
 
-  screens:
-    desc: Re-record the README screenshots in docs/images from real runs (asciinema, agg, ffmpeg); needs what task demo needs
+  screens:route:
+    desc: Re-record docs/images/route.png (catalogue and routing) from a real run
+    cmds:
+      - task: screen
+        vars: { SCENE: "task scene:route", SIZE: 104x15, FONT: "20", OUT: route }
+
+  screens:claude:
+    desc: Re-record docs/images/demo.png from a real task demo
+    cmds:
+      - task: screen
+        vars: { SCENE: "task demo", SIZE: 104x80, FONT: "18", OUT: demo }
+
+  screens:codex:
+    desc: Re-record docs/images/demo-codex.png from a real task demo:codex
+    cmds:
+      - task: screen
+        vars: { SCENE: "task demo:codex", SIZE: 104x52, FONT: "18", OUT: demo-codex }
+
+  screen:
+    internal: true
     silent: true
+    requires:
+      vars: [SCENE, SIZE, FONT, OUT]
     vars:
       CASTS:
-        sh: mktemp -d -t wolf-pack-screens
+        sh: mktemp -d -t wolf-pack-screen
     cmds:
+      - defer: rm -rf {{.CASTS}}
       - cargo build --locked -q -p wolf-pack
       - mkdir -p docs/images
-      - asciinema rec -q --headless --return --overwrite --window-size 104x15 -c "task scene:route" {{.CASTS}}/route.cast
-      - agg -q --theme github-dark --font-size 20 --select 100% {{.CASTS}}/route.cast {{.CASTS}}/route.gif
-      - ffmpeg -loglevel error -y -i {{.CASTS}}/route.gif -frames:v 1 docs/images/route.png
-      - asciinema rec -q --headless --return --overwrite --window-size 104x80 -c "task demo" {{.CASTS}}/demo.cast
-      - agg -q --theme github-dark --font-size 18 --select 100% {{.CASTS}}/demo.cast {{.CASTS}}/demo.gif
-      - ffmpeg -loglevel error -y -i {{.CASTS}}/demo.gif -frames:v 1 docs/images/demo.png
-      - rm -rf {{.CASTS}}
+      - asciinema rec -q --headless --return --overwrite --window-size {{.SIZE}} -c "{{.SCENE}}" {{.CASTS}}/scene.cast
+      - agg -q --theme github-dark --font-size {{.FONT}} --select 100% {{.CASTS}}/scene.cast {{.CASTS}}/scene.gif
+      - ffmpeg -loglevel error -y -i {{.CASTS}}/scene.gif -frames:v 1 docs/images/{{.OUT}}.png
 
   scene:route:
     desc: The scene task screens records for docs/images/route.png

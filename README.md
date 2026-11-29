@@ -67,17 +67,24 @@ allsource-prime --mode http --data-dir ~/.prime/wolf-pack --port 3905
 ## The end-to-end demo
 
 ```bash
-task demo
+task demo         # Claude Code
+task demo:codex   # Codex
 ```
 
-`task demo` builds a hub from nothing in a temp folder and uses it from a real Claude Code: it
-submits and reviews [`examples/howl-skills`](examples/howl-skills), defines three plugins,
-bundles, generates the marketplaces and indexes the catalogue. Then one `claude -p` session asks
-the hub for a meeting write-up skill, and the router finds `trail-notes` and installs its plugin;
-a second session uses it on a transcript. It cleans up after itself. Steps, a recorded run and
-what it does not cover: [docs/guides/demo.md](docs/guides/demo.md).
+Each builds a hub from nothing in a temp folder and uses it from a real agent: it submits and
+reviews [`examples/howl-skills`](examples/howl-skills), defines three plugins, bundles, generates
+the marketplaces and indexes the catalogue. Then one session asks the hub for a meeting write-up
+skill, and the router finds `trail-notes` and installs its plugin; a second session uses it on a
+transcript. Both clean up after themselves. Steps, recorded runs and what they do not cover:
+[docs/guides/demo.md](docs/guides/demo.md).
 
-![task demo: submit, review, plugins, bundle, market and index, then a Claude Code session that routes to trail-notes and installs trail-pack, and a second that writes up the meeting with it](docs/images/demo.png)
+<table>
+<tr><th>Claude Code</th><th>Codex</th></tr>
+<tr>
+<td><img src="docs/images/demo.png" alt="task demo in Claude Code: the hub is built, a session routes to trail-notes and installs trail-pack, and a second writes up the meeting with it"></td>
+<td><img src="docs/images/demo-codex.png" alt="task demo:codex: the same hub added to Codex, a codex exec session installs trail-pack through the router, and a second writes up the meeting with trail-notes"></td>
+</tr>
+</table>
 
 ## What it does
 
@@ -132,7 +139,7 @@ of them wolf-pack covers, is in [hub capabilities](docs/concepts/hub-capabilitie
 | Routing thresholds come from another hub | `crates/wolf-pack/src/router.rs` | 0.22 and 0.03 were measured on a 17-entry catalogue; a catalogue of real size needs its own measurement |
 | One Prime writer | `pack index` | Prime in `--mode http` is the single writer; two hubs indexing one Prime overwrite each other's entries |
 | No hosted tenant yet | `--core`, `--tenant` | everything runs against a local store or Core; syncing to a hosted tenant is optional and not built |
-| Codex and Desktop Chat not run end to end | `task demo` | the demo drives Claude Code; Codex has run the router, not the install-and-use loop |
+| Desktop Chat not run end to end | `task demo`, `task demo:codex` | the demos drive Claude Code and Codex; Desktop Chat has no shell and chooses from the router's table by description, which has not been run |
 | No usage events | | the hub does not yet record which skills are used |
 | No CI | `.githooks/` | GitHub Actions is off for this repository; the checks run from the git hooks (`task hooks`) |
 
@@ -148,13 +155,14 @@ is enforced where is in [docs/guides/repo-rules.md](docs/guides/repo-rules.md).
 |---|---|
 | [docs/concepts/hub-capabilities.md](docs/concepts/hub-capabilities.md) | Every capability a skill hub has, from catalogue and review to routing, scoping, marketplaces, bundling, usage and gates |
 | [docs/plans/2026-11-28-allsource-hub-design.md](docs/plans/2026-11-28-allsource-hub-design.md) | The hub on AllSource: event model, projections, Prime routing, source adapters, marketplaces, open questions |
-| [docs/guides/demo.md](docs/guides/demo.md) | `task demo`: what it needs, what it does, a recorded run |
+| [docs/guides/demo.md](docs/guides/demo.md) | `task demo` and `task demo:codex`: what they need, what they do, recorded runs |
 | [docs/guides/repo-rules.md](docs/guides/repo-rules.md) | The git and review rules and the layer that enforces each |
 | [examples/README.md](examples/README.md) | The fictional `howl` hub: a skill source, its plugins and what `pack` makes of them |
 | [AGENTS.md](AGENTS.md) | Orientation for agents working in this repository |
 | [SECURITY.md](SECURITY.md) | How to report a vulnerability, and what is in scope |
 
-The screenshots are recorded from real runs by `task screens`.
+The screenshots are recorded from real runs by `task screens:route`, `task screens:claude` and
+`task screens:codex`.
 
 ## License
 

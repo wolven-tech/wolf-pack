@@ -1,18 +1,24 @@
 # The end-to-end demo
 
-`task demo` builds a skill hub from nothing and uses it from a real agent: a skill source is
-submitted and reviewed, plugins are defined and bundled, the marketplaces are generated, the
-catalogue is indexed for routing, and then two Claude Code sessions run. The first asks the hub
-for a skill and installs what the router picks; the second uses the installed skill.
+`task demo` and `task demo:codex` build a skill hub from nothing and use it from a real agent: a
+skill source is submitted and reviewed, plugins are defined and bundled, the marketplaces are
+generated, the catalogue is indexed for routing (`task demo:hub`, shared by both), and then two
+agent sessions run, in Claude Code or in Codex. The first asks the hub for a skill and installs
+what the router picks; the second uses the installed skill.
 
 ## What it needs
 
 - A Prime in HTTP mode on port 3905:
   `allsource-prime --mode http --data-dir ~/.prime/wolf-pack --port 3905`. The task checks
   `/health` first and stops with that command if nothing answers.
-- `claude` on `PATH`, signed in. The sessions run with `claude -p` and only the tools they need:
-  session one may run `pack route`, `git rev-parse` and `claude plugin install`; session two may
-  only read files.
+- For `task demo`: `claude` on `PATH`, signed in. The sessions run with `claude -p` and only the
+  tools they need: session one may run `pack route`, `git rev-parse` and `claude plugin install`;
+  session two may only read files.
+- For `task demo:codex`: `codex` on `PATH`, signed in, and no `howl` marketplace already added.
+  Session one runs `codex exec` in the `workspace-write` sandbox with network on (for Prime) and
+  the Codex home added as writable, so `codex plugin add` can install; session two runs
+  `read-only`. The model is `gpt-5.6-sol` unless `MODEL=` names another: a ChatGPT account
+  refuses some models a Codex config may default to.
 - Nothing else. The catalogue is an embedded AllSource store in the demo project's `.wolf-pack/`;
   no Core server and no tenant are involved.
 
@@ -35,6 +41,50 @@ Everything happens in a fresh `mktemp -d` folder (`$DEMO` below), from copies of
 When the task ends, deferred steps uninstall both plugins and remove the `howl` marketplace.
 Project scope keeps the plugins out of other projects, but Claude Code still records the
 marketplace and the installs in the user's plugin files, so the cleanup matters.
+
+### In Codex
+
+`task demo:codex` runs the same steps 1 to 4, then:
+
+| Step | Commands | Result |
+|---|---|---|
+| 5. Add the hub | `codex plugin marketplace add $DEMO/dist`, `codex plugin add howl-router@howl` | the router in the user's Codex; Codex has no project scope |
+| 6. Session one | `codex exec "Is there a Howl Skills Hub skill for writing up the meeting we just had? …"` | the agent reads `howl-router/skills/howl/SKILL.md`, runs `pack route … --client codex --audience developers`, and runs `codex plugin add trail-pack@howl` |
+| 7. Session two | `codex exec --sandbox read-only "Write up the meeting in standup.txt. …"` | the agent reads `trail-pack/…/skills/trail-notes/SKILL.md` and writes up the transcript |
+
+Each session's full log is kept in `$DEMO/ask.log` and `$DEMO/use.log`; the task prints only the
+agent's last message, and keeps Codex's own add output (which names the user's home folder) out
+of the terminal. Cleanup removes both plugins and the marketplace, and the empty
+`plugins/cache/howl` folder Codex leaves behind.
+
+A run from 2026-11-29, with another hub's `hub` router also installed in that Codex:
+
+```text
+== 4. add the hub to Codex
+added marketplace howl and plugin howl-router@howl
+== 5. session one - find a skill and install it
+Installed `trail-pack` from Howl. Skill: `trail-notes`—meeting write-ups with decisions, owners, dates.
+
+Available next Codex session.
+== 6. session two - use it
+Skill used: `trail-pack:trail-notes`
+
+## Decisions
+- Accept `first-howl` Tuesday after Ada's fix. Decision: Linus; Grace agreed.
+- Retire old `howl-lint` script. Decision: Grace. Effective: this sprint.
+[...]
+## Actions
+- Ada — fix `first-howl` onboarding links by Monday.
+- Linus — review and accept `first-howl` Tuesday.
+- Linus — remove old `howl-lint` script by 12th.
+[...]
+Removed plugin `trail-pack` from marketplace `howl`.
+Removed plugin `howl-router` from marketplace `howl`.
+Removed marketplace `howl`.
+```
+
+Its `ask.log` shows `pack route` answering `use trail-notes 0.460`; the agent passed the whole
+request, install consent included, as the text to route.
 
 ## A recorded run
 
@@ -88,10 +138,10 @@ phrases the request it passes to `pack route` (0.543 here, 0.649 in an earlier r
 
 ## What it does not show
 
-- Codex and Claude Desktop Chat. The router has run in Codex (`pack route` picked `trail-notes`
-  at 0.601 when the request named the router), but the install and use steps have not been run
-  there, and Desktop Chat has no shell, so it chooses from the router's table by description.
+- Claude Desktop Chat. It has no shell, so it chooses from the router's table by description;
+  that path has not been run.
 - A shared catalogue. The store is local to the demo project; a Core server works the same way
   (`--core`), and a hosted tenant is a later, optional step.
-- How often the router wins against another hub's router. It won in the two runs made with
-  that other router enabled after the skill took the hub's name, and lost the one run made before.
+- How often the router wins against another hub's router. Since the skill took the hub's name
+  it has won every run with that other router installed: two in Claude Code, one in Codex. It
+  lost the one run made before the rename.
