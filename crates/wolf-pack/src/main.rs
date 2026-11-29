@@ -321,10 +321,10 @@ fn run_market(store: &dyn Store, dist: &str, check: bool) -> Result<String, Stri
     let hub = market::load(dir, events::plugins(&store.history()?)?)?;
     let files = market::generate(&hub);
     if !check {
-        market::write(dir, &files)?;
+        market::write(dir, &hub, &files)?;
         return Ok(format!("{dist}: wrote {} files", files.len()));
     }
-    let problems = market::check(dir, &files);
+    let problems = market::check(dir, &hub, &files);
     if problems.is_empty() {
         Ok(format!(
             "{dist}: {} generated files are current",

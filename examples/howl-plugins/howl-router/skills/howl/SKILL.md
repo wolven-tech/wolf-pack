@@ -1,6 +1,6 @@
 ---
-name: route
-description: Finds the Howl Skills Hub skill that fits a request and loads or installs it, for this app and the person's role. Use when asked "is there a skill for", "which skill", "find a skill that" or "use the Howl Skills Hub".
+name: howl
+description: The Howl Skills Hub (howl) router. Finds the Howl Skills Hub skill that fits a request and loads or installs it, for this app and the person's role. Use when the person names the Howl Skills Hub or howl, or asks "is there a skill for", "which skill" or "find a skill that".
 ---
 
 # Find a Howl Skills Hub skill

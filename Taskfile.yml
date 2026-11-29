@@ -30,6 +30,57 @@ tasks:
     cmds:
       - cargo test --locked --workspace
 
+  demo:
+    desc: "End to end, from scratch in a temp dir: submit, review, define, bundle, market, index, then a Claude Code session finds and installs trail-pack and a second one uses it. Needs a local Prime on :3905 and a signed-in claude"
+    vars:
+      DEMO:
+        sh: mktemp -d -t wolf-pack-demo
+      BIN: "{{.ROOT_DIR}}/target/debug"
+      PROJECT: "{{.DEMO}}/project"
+      PACK: env -C {{.DEMO}}/project {{.ROOT_DIR}}/target/debug/pack
+      ASK: "Is there a Howl Skills Hub skill for writing up the meeting we just had? If one fits, you have my yes to install it, into this project only (add --scope project to the install command)."
+      USE: "Write up the meeting in standup.txt. Reply with the write-up and do not edit any file. Name the skill you used."
+    preconditions:
+      - sh: curl -sf -o /dev/null http://localhost:3905/health
+        msg: "No Prime on :3905. Start one: allsource-prime --mode http --data-dir ~/.prime/wolf-pack --port 3905"
+      - sh: command -v claude
+        msg: "claude is not on PATH"
+    cmds:
+      - cargo build --locked -q -p wolf-pack
+      - echo "demo in {{.DEMO}}"
+      - mkdir -p {{.PROJECT}} {{.DEMO}}/dist/den-pack {{.DEMO}}/dist/trail-pack
+      - cp -R examples/howl-skills {{.DEMO}}/skills
+      - cp -R examples/howl-plugins/hub.json examples/howl-plugins/howl-guard {{.DEMO}}/dist/
+      - cp examples/howl-plugins/den-pack/bundle.json {{.DEMO}}/dist/den-pack/
+      - cp examples/howl-plugins/trail-pack/bundle.json {{.DEMO}}/dist/trail-pack/
+      - cp examples/demo/standup.txt {{.PROJECT}}/
+      - git init -q {{.PROJECT}}
+      - echo "== 1. submit, review"
+      - "{{.PACK}} submit ../skills --as ada"
+      - "{{.PACK}} review trail-notes accept --as grace"
+      - "{{.PACK}} review den-lint accept --as grace"
+      - "{{.PACK}} review first-howl changes --as grace"
+      - echo "== 2. define the plugins"
+      - '{{.PACK}} plugin define trail-pack --display-name "Trail notes" --version 0.1.0 --description "Meeting write-ups: decisions, owners and dates from a transcript." --category Productivity --audience everyone --contains skills'
+      - '{{.PACK}} plugin define den-pack --display-name "Den: lint" --version 0.1.0 --description "Workspace lints for Rust repositories, with the allowance rules they follow." --category Coding --audience developers --contains skills'
+      - '{{.PACK}} plugin define howl-guard --display-name "Howl guard" --version 0.1.0 --description "Asks before an agent pushes to a protected branch." --category Coding --audience developers --contains hooks'
+      - echo "== 3. bundle, market, index"
+      - "{{.PACK}} bundle ../skills ../dist/trail-pack"
+      - "{{.PACK}} bundle ../skills ../dist/den-pack"
+      - "{{.PACK}} market ../dist"
+      - diff -r -x events.jsonl {{.DEMO}}/dist examples/howl-plugins
+      - "{{.PACK}} index"
+      - echo "== 4. add the hub to Claude Code, this project only"
+      - defer: env -C {{.PROJECT}} claude plugin marketplace remove howl
+      - env -C {{.PROJECT}} claude plugin marketplace add {{.DEMO}}/dist --scope project
+      - defer: env -C {{.PROJECT}} claude plugin uninstall howl-router@howl --scope project
+      - env -C {{.PROJECT}} claude plugin install howl-router@howl --scope project
+      - echo "== 5. session one - find a skill and install it"
+      - defer: env -C {{.PROJECT}} claude plugin uninstall trail-pack@howl --scope project
+      - env -C {{.PROJECT}} PATH="{{.BIN}}:$PATH" timeout 280 claude -p "{{.ASK}}" --allowedTools "Bash(pack route:*)" "Bash(git rev-parse:*)" "Bash(claude plugin install:*)" Skill
+      - echo "== 6. session two - use it"
+      - env -C {{.PROJECT}} timeout 280 claude -p "{{.USE}}" --allowedTools Read Skill
+
   pr:
     desc: 'Open the PR for this branch after checking its title, e.g. task pr -- "feat(t-762f25): entry types"'
     cmds:

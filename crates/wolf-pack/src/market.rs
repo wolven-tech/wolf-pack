@@ -152,7 +152,7 @@ pub fn generate(hub: &Hub) -> Files {
         .filter(|p| p.runs_in(Client::Codex))
         .collect();
     files.insert(
-        format!("{}/skills/route/SKILL.md", router.name),
+        format!("{}/skills/{}/SKILL.md", router.name, hub.name),
         router_skill(hub),
     );
 
@@ -220,14 +220,16 @@ pub fn generate(hub: &Hub) -> Files {
 
 /// The router's instructions: name the client and audience, run `pack route`, act
 /// on the answer. The plugin table lets it install, and lets a client without a
-/// shell choose by description instead.
+/// shell choose by description instead. The skill takes the hub's name, because a
+/// client with two hubs' routers installed picks between them by name first.
 fn router_skill(hub: &Hub) -> String {
     let mut lines = vec![
         "---".to_string(),
-        "name: route".into(),
+        format!("name: {}", hub.name),
         format!(
-            "description: Finds the {} skill that fits a request and loads or installs it, for this app and the person's role. Use when asked \"is there a skill for\", \"which skill\", \"find a skill that\" or \"use the {}\".",
-            hub.display_name, hub.display_name
+            "description: The {display} ({name}) router. Finds the {display} skill that fits a request and loads or installs it, for this app and the person's role. Use when the person names the {display} or {name}, or asks \"is there a skill for\", \"which skill\" or \"find a skill that\".",
+            display = hub.display_name,
+            name = hub.name
         ),
         "---".into(),
         String::new(),
@@ -327,7 +329,12 @@ fn install_guide(hub: &Hub, all: &[&Plugin], codex: &[&Plugin]) -> String {
 }
 
 /// Write `files` under `dist`.
-pub fn write(dist: &Path, files: &Files) -> Result<(), String> {
+pub fn write(dist: &Path, hub: &Hub, files: &Files) -> Result<(), String> {
+    let owned = dist.join(hub.router().name);
+    if owned.exists() {
+        std::fs::remove_dir_all(&owned)
+            .map_err(|e| format!("cannot clear {}: {e}", owned.display()))?;
+    }
     for (relative, text) in files {
         let path = dist.join(relative);
         if let Some(parent) = path.parent() {
@@ -339,10 +346,12 @@ pub fn write(dist: &Path, files: &Files) -> Result<(), String> {
     Ok(())
 }
 
-/// Each generated file that is missing under `dist` or differs from `files`.
+/// Each generated file that is missing under `dist` or differs from `files`, and
+/// each file in the router plugin, which `pack market` owns whole, that it did not
+/// generate.
 #[must_use]
-pub fn check(dist: &Path, files: &Files) -> Vec<String> {
-    files
+pub fn check(dist: &Path, hub: &Hub, files: &Files) -> Vec<String> {
+    let mut problems: Vec<String> = files
         .iter()
         .filter_map(
             |(relative, text)| match std::fs::read_to_string(dist.join(relative)) {
@@ -351,7 +360,17 @@ pub fn check(dist: &Path, files: &Files) -> Vec<String> {
                 Ok(_) => None,
             },
         )
-        .collect()
+        .collect();
+    let router = hub.router().name;
+    if let Ok(found) = crate::bundle::walk(&dist.join(&router)) {
+        for path in found {
+            let relative = format!("{router}/{}", path.to_string_lossy());
+            if !files.contains_key(&relative) {
+                problems.push(format!("not generated: {relative}"));
+            }
+        }
+    }
+    problems
 }
 
 fn pretty(value: &Value) -> String {

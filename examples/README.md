@@ -154,16 +154,18 @@ examples/howl-plugins: wrote 11 files
 
 | Generated | What it holds |
 |---|---|
-| `howl-router/skills/route/SKILL.md` | the router skill `pack market` adds to every distribution: name the client and audience, run `pack route`, act on the answer; a table of every plugin, its skills and its install per client, which a client without a shell chooses from by description |
+| `howl-router/skills/howl/SKILL.md` | the router skill `pack market` adds to every distribution, named after the hub: name the client and audience, run `pack route`, act on the answer; a table of every plugin, its skills and its install per client, which a client without a shell chooses from by description. `pack market` owns the `howl-router` folder whole: it clears it before writing, and `--check` names any file in it that it did not generate |
 | `.claude-plugin/marketplace.json` | `howl-router` and the three defined plugins; `howl` is the heading Claude shows and the suffix in `den-pack@howl` |
 | `.agents/plugins/marketplace.json` | `howl-router`, `trail-pack` and `den-pack`: Codex runs no hooks, so `howl-guard` is left out; the title Codex shows is "Howl Skills Hub" |
 | `<plugin>/.claude-plugin/plugin.json` | display name, version, description, author, for each plugin |
 | `<plugin>/plugin.json` | the Codex display fields, for the Codex plugins |
 | `INSTALL.md` | the install command per plugin and client, and the Codex sparse add listing exactly the Codex plugins |
 
-Installed in Codex, the router reaches the model as `howl-router:route`; from a project holding
-the catalogue, `pack route "write up the meeting we just had" --client codex --audience developers`
-answers `use trail-notes 0.536`.
+Installed, the router reaches the model as `howl-router:howl`. The skill carries the hub's name
+because a client with another hub's router installed picks between them by name: while it was
+called `route`, a Claude Code that also had a different hub's `hub` router chose that one for "is
+there a Howl Skills Hub skill for…". `task demo` runs the whole path in Claude Code; see
+[docs/guides/demo.md](../docs/guides/demo.md).
 
 Real clients read it the same way. `claude plugin validate --strict` passes; a scratch Claude
 installs `den-pack@howl` and `howl-guard@howl`; a scratch Codex lists `trail-pack@howl` and

@@ -1,0 +1,8 @@
+Pack sync, Thursday
+
+Ada: The den-lint rules are ready. I'd like to ship them to the Coding plugin next week.
+Grace: Fine by me, but first-howl still needs the onboarding links fixed before we accept it.
+Ada: I can fix those links by Monday.
+Linus: Then let's accept first-howl on Tuesday once Ada's fix is in. I'll do the review.
+Grace: Agreed. And we drop the old howl-lint script, nobody uses it.
+Linus: I'll remove it this sprint, say by the 12th.

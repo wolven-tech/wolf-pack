@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use super::bundle;
 use super::events;
-use super::market::{Hub, check, generate, load};
+use super::market::{Hub, check, generate, load, write};
 
 fn dist() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/howl-plugins")
@@ -34,7 +34,8 @@ fn names(marketplace: &Value) -> Vec<&str> {
 
 #[test]
 fn the_committed_example_distribution_is_current() {
-    assert_eq!(check(&dist(), &generate(&hub())), Vec::<String>::new());
+    let hub = hub();
+    assert_eq!(check(&dist(), &hub, &generate(&hub)), Vec::<String>::new());
     for plugin in ["den-pack", "trail-pack"] {
         let dir = dist().join(plugin);
         let files =
@@ -59,16 +60,38 @@ fn claude_lists_every_plugin_and_codex_only_what_it_can_run() {
 #[test]
 fn the_router_skill_routes_with_pack_and_lists_every_plugin_to_install() {
     let files = generate(&hub());
-    let skill = &files["howl-router/skills/route/SKILL.md"];
-    assert!(skill.starts_with("---\nname: route\n"));
-    assert!(skill.contains("or \"use the Howl Skills Hub\".\n"));
-    assert!(!skill.contains("\"use the hub\""));
+    let skill = &files["howl-router/skills/howl/SKILL.md"];
+    assert!(skill.starts_with("---\nname: howl\ndescription: The Howl Skills Hub (howl) router."));
+    assert!(skill.contains("Use when the person names the Howl Skills Hub or howl,"));
     assert!(skill.contains("pack route \"<the request, in the person's words>\""));
     assert!(skill.contains(
         "| `den-pack`: Workspace lints for Rust repositories, with the allowance rules they follow. | den-lint | developers | `claude plugin install den-pack@howl` | `codex plugin add den-pack@howl` | Customize → Plugins → den-pack |"
     ));
     assert!(skill.contains("| (hand-written) | developers | `claude plugin install howl-guard@howl` | not offered | not offered |"));
     assert!(files.contains_key("howl-router/plugin.json"));
+}
+
+#[test]
+fn a_leftover_file_in_the_router_plugin_fails_the_check_and_write_clears_it() {
+    let hub = hub();
+    let files = generate(&hub);
+    let out = std::env::temp_dir().join(format!("wolf-pack-market-{}", std::process::id()));
+    let leftover = out.join("howl-router/skills/route/SKILL.md");
+    std::fs::create_dir_all(leftover.parent().unwrap()).unwrap();
+    std::fs::write(&leftover, "an earlier router skill").unwrap();
+    for (relative, text) in &files {
+        let path = out.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    assert_eq!(
+        check(&out, &hub, &files),
+        ["not generated: howl-router/skills/route/SKILL.md"]
+    );
+    write(&out, &hub, &files).unwrap();
+    assert!(!leftover.exists());
+    assert_eq!(check(&out, &hub, &files), Vec::<String>::new());
+    std::fs::remove_dir_all(&out).unwrap();
 }
 
 #[test]

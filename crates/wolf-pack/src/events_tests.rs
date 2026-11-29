@@ -162,7 +162,7 @@ fn the_example_history_regenerates_the_committed_distribution() {
     let history = store.history().unwrap();
     let hub = market::load(&dist, plugins(&history).unwrap()).unwrap();
     assert_eq!(
-        market::check(&dist, &market::generate(&hub)),
+        market::check(&dist, &hub, &market::generate(&hub)),
         Vec::<String>::new()
     );
 }
