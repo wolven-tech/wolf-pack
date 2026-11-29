@@ -32,6 +32,7 @@ tasks:
 
   demo:
     desc: "End to end, from scratch in a temp dir: submit, review, define, bundle, market, index, then a Claude Code session finds and installs trail-pack and a second one uses it. Needs a local Prime on :3905 and a signed-in claude"
+    silent: true
     vars:
       DEMO:
         sh: mktemp -d -t wolf-pack-demo
@@ -80,6 +81,46 @@ tasks:
       - env -C {{.PROJECT}} PATH="{{.BIN}}:$PATH" timeout 280 claude -p "{{.ASK}}" --allowedTools "Bash(pack route:*)" "Bash(git rev-parse:*)" "Bash(claude plugin install:*)" Skill
       - echo "== 6. session two - use it"
       - env -C {{.PROJECT}} timeout 280 claude -p "{{.USE}}" --allowedTools Read Skill
+
+  screens:
+    desc: Re-record the README screenshots in docs/images from real runs (asciinema, agg, ffmpeg); needs what task demo needs
+    silent: true
+    vars:
+      CASTS:
+        sh: mktemp -d -t wolf-pack-screens
+    cmds:
+      - cargo build --locked -q -p wolf-pack
+      - mkdir -p docs/images
+      - asciinema rec -q --headless --return --overwrite --window-size 104x15 -c "task scene:route" {{.CASTS}}/route.cast
+      - agg -q --theme github-dark --font-size 20 --select 100% {{.CASTS}}/route.cast {{.CASTS}}/route.gif
+      - ffmpeg -loglevel error -y -i {{.CASTS}}/route.gif -frames:v 1 docs/images/route.png
+      - asciinema rec -q --headless --return --overwrite --window-size 104x80 -c "task demo" {{.CASTS}}/demo.cast
+      - agg -q --theme github-dark --font-size 18 --select 100% {{.CASTS}}/demo.cast {{.CASTS}}/demo.gif
+      - ffmpeg -loglevel error -y -i {{.CASTS}}/demo.gif -frames:v 1 docs/images/demo.png
+      - rm -rf {{.CASTS}}
+
+  scene:route:
+    desc: The scene task screens records for docs/images/route.png
+    silent: true
+    vars:
+      STORE:
+        sh: mktemp -d -t wolf-pack-route
+      PACK: "{{.ROOT_DIR}}/target/debug/pack --store {{.STORE}}"
+    cmds:
+      - "{{.PACK}} import examples/howl-plugins/events.jsonl >/dev/null"
+      - "{{.PACK}} index >/dev/null"
+      - echo '$ pack catalogue'
+      - '{{.PACK}} catalogue | column -t -s "$(printf "\t")"'
+      - echo
+      - echo '$ pack route "write up the meeting we just had" --client claude-chat --audience everyone'
+      - '{{.PACK}} route "write up the meeting we just had" --client claude-chat --audience everyone'
+      - echo
+      - echo '$ pack route "tighten the clippy lints on my rust workspace" --client codex --audience developers'
+      - '{{.PACK}} route "tighten the clippy lints on my rust workspace" --client codex --audience developers'
+      - echo
+      - echo '$ pack route "tighten the clippy lints on my rust workspace" --client claude-chat --audience everyone'
+      - '{{.PACK}} route "tighten the clippy lints on my rust workspace" --client claude-chat --audience everyone'
+      - rm -rf {{.STORE}}
 
   pr:
     desc: 'Open the PR for this branch after checking its title, e.g. task pr -- "feat(t-762f25): entry types"'

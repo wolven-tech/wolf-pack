@@ -1,16 +1,161 @@
+<div align="center">
+
 # wolf-pack
 
-A skill hub you can point at any source of agent skills: a catalogue to browse and curate, a
-router that finds and loads the right skill from a request, and marketplaces that install skills
-into Claude (Desktop, Code, claude.ai) and Codex, scoped to who should see them. The catalogue
-lives in [AllSource](https://github.com/all-source-os/all-source): every submission, review,
-release and use is an event, and routing runs on AllSource Prime.
+**A skill hub for any source of agent skills.**<br>
+Review skills into a catalogue, route a request to the one that fits, and ship each to the clients
+and people it is for, with every step an event in AllSource.
 
-Status: design and skeleton. Start with:
+[![Rust](https://img.shields.io/badge/Rust-2024-000000?logo=rust&logoColor=white)](rust-toolchain.toml)
+[![MSRV](https://img.shields.io/badge/MSRV-1.97.1-informational)](rust-toolchain.toml)
+[![license](https://img.shields.io/badge/license-proprietary-lightgrey)](LICENSE)
+[![AllSource Core](https://img.shields.io/badge/AllSource_Core-0.30.2-FF6B35)](https://github.com/all-source-os/all-source)
+[![AllSource Prime](https://img.shields.io/badge/AllSource_Prime-0.30.2-FF6B35)](https://github.com/all-source-os/all-source)
 
-- [What a skill hub does](docs/concepts/hub-capabilities.md): every capability to keep
-- [Design: a skill hub on AllSource](docs/plans/2026-11-28-allsource-hub-design.md)
+[![Claude Code](https://img.shields.io/badge/Claude_Code-plugins-D97757?logo=anthropic&logoColor=white)](#install-in-a-client)
+[![Codex](https://img.shields.io/badge/Codex-plugins-000000?logo=openai&logoColor=white)](#install-in-a-client)
+[![Claude Desktop](https://img.shields.io/badge/Claude_Desktop-plugins-D97757?logo=anthropic&logoColor=white)](#install-in-a-client)
+
+[![Rust, Git, GitHub, Bash, Markdown, macOS, Docker](https://skillicons.dev/icons?i=rust,git,github,bash,md,apple,docker)](https://skillicons.dev)
+
+[Quick start](#quick-start) · [Demo](docs/guides/demo.md) · [Examples](examples/README.md) · [Design](docs/plans/2026-11-28-allsource-hub-design.md) · [Docs](#docs)
+
+</div>
+
+---
+
+**wolf-pack turns a folder of skills into a hub people can find things in.**
+`pack` reads a source of skills, takes them through review, bundles the accepted ones into
+plugins, and writes the marketplaces Claude and Codex install from. Every plugin it generates
+ships with a router skill: ask the agent for help with a task, and the router picks the hub skill
+that fits, for that client and that person, and installs it.
+
+![pack catalogue and pack route: the example catalogue, a meeting request routed to trail-notes, a lint request routed to den-lint for a developer in Codex, and the same lint request finding no fit in Claude Desktop Chat](docs/images/route.png)
+
+| Capability | What it means |
+|---|---|
+| **Catalogue as events** | Submissions, verdicts and plugin definitions are AllSource events: an embedded store, or a running Core over HTTP. The catalogue, the review queue and the plugin list are folds over the history |
+| **Review gate** | Only accepted entries reach the router or a marketplace. A resubmitted source adds nothing new |
+| **Routing** | `pack index` embeds each accepted entry in AllSource Prime; `pack route` ranks a request by cosine, uses the best above 0.22, asks when two are within 0.03, and says so when nothing fits |
+| **Client awareness** | Hooks and output styles run only in Claude Code, so Codex and Desktop Chat are never offered them; each client gets its own install command |
+| **Audience scoping** | An entry is for everyone, for developers, or for a named group, and is offered only to them |
+| **Generated marketplaces** | One `pack market` writes the Claude and Codex marketplaces, both manifests per plugin, the install guide and the router plugin; `--check` fails on drift |
+| **Bundling** | `pack bundle` copies a skill and every rule it links to into a plugin, keeps links working, and refuses a link that leaves the bundle |
+
+## Quick start
+
+| | |
+|---|---|
+| **Rust** | `1.97.1`, pinned in `rust-toolchain.toml` |
+| **Task runner** | [`task`](https://taskfile.dev) |
+| **AllSource Prime** | `allsource-prime` 0.30.2, for routing only |
+| **A client** | Claude Code or Codex, signed in, for the demo |
 
 ```bash
-task check   # fmt, clippy -D warnings, tests
+git clone git@github.com:wolven-tech/wolf-pack.git && cd wolf-pack
+task hooks    # once per clone
+task check    # fmt, clippy -D warnings, tests
 ```
+
+The catalogue needs nothing running: the default store is embedded under `.wolf-pack/`. Routing
+needs a Prime:
+
+```bash
+allsource-prime --mode http --data-dir ~/.prime/wolf-pack --port 3905
+```
+
+## The end-to-end demo
+
+```bash
+task demo
+```
+
+`task demo` builds a hub from nothing in a temp folder and uses it from a real Claude Code: it
+submits and reviews [`examples/howl-skills`](examples/howl-skills), defines three plugins,
+bundles, generates the marketplaces and indexes the catalogue. Then one `claude -p` session asks
+the hub for a meeting write-up skill, and the router finds `trail-notes` and installs its plugin;
+a second session uses it on a transcript. It cleans up after itself. Steps, a recorded run and
+what it does not cover: [docs/guides/demo.md](docs/guides/demo.md).
+
+![task demo: submit, review, plugins, bundle, market and index, then a Claude Code session that routes to trail-notes and installs trail-pack, and a second that writes up the meeting with it](docs/images/demo.png)
+
+## What it does
+
+| Stage | Command | Result |
+|---|---|---|
+| Read a source | `pack scan <source>` | every skill with its audience, clients and tags, read from `SKILL.md` frontmatter |
+| Submit | `pack submit <source> --as <who>` | one `hub.entry.submitted` per new skill |
+| Review | `pack review <name> accept\|changes\|decline` | a verdict; `pack queue` lists every submission and its latest verdict |
+| Define plugins | `pack plugin define <name> ...` | what each plugin is called, who it is for and what it contains |
+| Bundle | `pack bundle <source> <plugin>` | the skills a plugin lists and every file they link to |
+| Generate | `pack market <dist>` | both marketplaces, the manifests, `INSTALL.md` and `<hub>-router` |
+| Index | `pack index` | each accepted entry embedded in Prime |
+| Route | `pack route "<request>" --client <c> --audience <a>` | `use <skill>`, `ask <a> or <b>`, or `no fit` |
+| Move history | `pack export` / `pack import` | the events as JSON lines, so a history is reviewable in git and loads into any store |
+
+`--core http://localhost:3900` points any catalogue command at a running Core instead of the
+embedded store; `--tenant` names the tenant.
+
+### Install in a client
+
+`pack market` writes the install for each client into the distribution's `INSTALL.md` and into
+the router skill:
+
+| Client | Install |
+|---|---|
+| Claude Code | `claude plugin marketplace add <dist>` then `claude plugin install <plugin>@<hub>` |
+| Codex | `codex plugin marketplace add <dist>` then `codex plugin add <plugin>@<hub>`; hook plugins are left out |
+| Claude Desktop Chat | Customize → Plugins; no shell, so the router chooses from its plugin table by description |
+
+## How it works
+
+```mermaid
+flowchart LR
+  S[Skill source<br/>SKILL.md + rules] -->|pack submit| E[(AllSource Core<br/>hub.* events)]
+  R[Reviewer] -->|pack review| E
+  E -->|fold| C[Catalogue]
+  C -->|pack index| P[(AllSource Prime<br/>vectors)]
+  C -->|pack bundle + pack market| M[Marketplaces<br/>Claude + Codex]
+  M -->|install| A[Agent with<br/>hub-router skill]
+  A -->|pack route| P
+  A -->|install the pick| M
+```
+
+The event schema, the folds, the routing thresholds and the decisions behind them are in the
+[design](docs/plans/2026-11-28-allsource-hub-design.md). Every capability a hub needs, and which
+of them wolf-pack covers, is in [hub capabilities](docs/concepts/hub-capabilities.md).
+
+## Limits
+
+| Gap | Where | Why |
+|---|---|---|
+| Routing thresholds come from another hub | `crates/wolf-pack/src/router.rs` | 0.22 and 0.03 were measured on a 17-entry catalogue; a catalogue of real size needs its own measurement |
+| One Prime writer | `pack index` | Prime in `--mode http` is the single writer; two hubs indexing one Prime overwrite each other's entries |
+| No hosted tenant yet | `--core`, `--tenant` | everything runs against a local store or Core; syncing to a hosted tenant is optional and not built |
+| Codex and Desktop Chat not run end to end | `task demo` | the demo drives Claude Code; Codex has run the router, not the install-and-use loop |
+| No usage events | | the hub does not yet record which skills are used |
+| No CI | `.githooks/` | GitHub Actions is off for this repository; the checks run from the git hooks (`task hooks`) |
+
+## Contributing
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md). The gate is `task check`, run by the pre-commit hook.
+Rules for agents working here are in [AGENTS.md](AGENTS.md) and `.claude/rules/`; which of them
+is enforced where is in [docs/guides/repo-rules.md](docs/guides/repo-rules.md).
+
+## Docs
+
+| Document | What it is |
+|---|---|
+| [docs/concepts/hub-capabilities.md](docs/concepts/hub-capabilities.md) | Every capability a skill hub has, from catalogue and review to routing, scoping, marketplaces, bundling, usage and gates |
+| [docs/plans/2026-11-28-allsource-hub-design.md](docs/plans/2026-11-28-allsource-hub-design.md) | The hub on AllSource: event model, projections, Prime routing, source adapters, marketplaces, open questions |
+| [docs/guides/demo.md](docs/guides/demo.md) | `task demo`: what it needs, what it does, a recorded run |
+| [docs/guides/repo-rules.md](docs/guides/repo-rules.md) | The git and review rules and the layer that enforces each |
+| [examples/README.md](examples/README.md) | The fictional `howl` hub: a skill source, its plugins and what `pack` makes of them |
+| [AGENTS.md](AGENTS.md) | Orientation for agents working in this repository |
+| [SECURITY.md](SECURITY.md) | How to report a vulnerability, and what is in scope |
+
+The screenshots are recorded from real runs by `task screens`.
+
+## License
+
+Proprietary. See [LICENSE](LICENSE).

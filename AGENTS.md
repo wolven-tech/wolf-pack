@@ -18,6 +18,8 @@ every session; which of them is enforced where: `docs/guides/repo-rules.md`.
 ```bash
 task hooks   # once per clone: pre-commit runs every check, pre-push refuses main
 task check   # cargo fmt --check, clippy -D warnings, tests
+task demo    # the hub end to end in Claude Code; needs a local Prime on :3905
+task screens # re-record docs/images from real runs; run after a change the README shows
 ```
 
 ## Git (CRITICAL)
