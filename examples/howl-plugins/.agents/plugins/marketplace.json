@@ -6,6 +6,18 @@
   "plugins": [
     {
       "category": "Productivity",
+      "name": "howl-router",
+      "policy": {
+        "authentication": "ON_INSTALL",
+        "installation": "AVAILABLE"
+      },
+      "source": {
+        "path": "./howl-router",
+        "source": "local"
+      }
+    },
+    {
+      "category": "Productivity",
       "name": "trail-pack",
       "policy": {
         "authentication": "ON_INSTALL",

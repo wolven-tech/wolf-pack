@@ -1,0 +1,16 @@
+{
+  "description": "Finds the Howl Skills Hub skill that fits a request, for your app and role, and loads or installs it.",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "brandColor": "#2B4C7E",
+        "category": "Productivity",
+        "developerName": "Howl Pack",
+        "displayName": "Howl Skills Hub: find a skill",
+        "shortDescription": "Finds the Howl Skills Hub skill that fits a request, for your app and role, and loads or installs it."
+      }
+    }
+  },
+  "name": "howl-router",
+  "version": "0.1.0"
+}

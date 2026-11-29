@@ -1,0 +1,9 @@
+{
+  "author": {
+    "name": "Howl Pack"
+  },
+  "description": "Finds the Howl Skills Hub skill that fits a request, for your app and role, and loads or installs it.",
+  "displayName": "Howl Skills Hub: find a skill",
+  "name": "howl-router",
+  "version": "0.1.0"
+}

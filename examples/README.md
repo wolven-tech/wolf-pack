@@ -93,7 +93,49 @@ the file and the link named.
 ## howl-plugins: the distribution
 
 `examples/howl-plugins` is a whole distribution: a marketplace people add to Claude and Codex. Its
-`hub.json` names the marketplace and describes three plugins:
+`hub.json` holds only the marketplace's identity (name, title, owner, repository, brand colour).
+Everything else comes from the hub's events in `AllSource`.
+
+### The catalogue: submit, review, define
+
+`pack` keeps the catalogue as events in `AllSource`: an embedded store under `.wolf-pack/` by
+default, or a running Core with `--core http://localhost:3900`. This is how the example's history
+was made, against a scratch store:
+
+```console
+$ pack --store /tmp/howl-store submit examples/howl-skills --as ada
+submitted: first-howl, den-lint, trail-notes
+
+$ pack --store /tmp/howl-store review trail-notes accept --as grace
+trail-notes: Accepted
+$ pack --store /tmp/howl-store review den-lint accept --as grace
+den-lint: Accepted
+$ pack --store /tmp/howl-store review first-howl changes --as grace
+first-howl: ChangesAsked
+
+$ pack --store /tmp/howl-store queue
+name         verdict       audience     source
+first-howl   ChangesAsked  new-joiners  skills/internal/first-howl/SKILL.md
+den-lint     Accepted      developers   skills/shared/den-lint/SKILL.md
+trail-notes  Accepted      everyone     skills/shared/trail-notes/SKILL.md
+
+$ pack --store /tmp/howl-store catalogue
+name         audience    works with                     source
+den-lint     developers  claude-code,codex              skills/shared/den-lint/SKILL.md
+trail-notes  everyone    claude-code,claude-chat,codex  skills/shared/trail-notes/SKILL.md
+
+$ pack --store /tmp/howl-store plugin define den-pack --display-name "Den: lint" --version 0.1.0 \
+    --description "Workspace lints for Rust repositories, with the allowance rules they follow." \
+    --category Coding --audience developers --contains skills
+defined plugin den-pack 0.1.0
+```
+
+`trail-pack` (skills, for everyone) and `howl-guard` (hooks, for developers) are defined the same
+way. Submitting the same source again adds nothing. Every command opens the store, writes, and
+flushes it on exit, so the history survives between runs.
+
+`pack export examples/howl-plugins/events.jsonl` wrote the nine events as JSON lines, committed so
+the history is reviewable; `pack import` loads them into any store, embedded or a running Core.
 
 | Plugin | Contains | For |
 |---|---|---|
@@ -101,24 +143,66 @@ the file and the link named.
 | `den-pack` | skills (bundled `den-lint` and its rules) | developers |
 | `howl-guard` | a hook, written by hand | developers |
 
-`pack market` writes everything else from it:
+### The marketplaces
+
+`pack market` writes everything else from `hub.json` and the plugins the events define:
 
 ```console
 $ pack market examples/howl-plugins
-examples/howl-plugins: wrote 8 files
+examples/howl-plugins: wrote 11 files
 ```
 
 | Generated | What it holds |
 |---|---|
-| `.claude-plugin/marketplace.json` | all three plugins; `howl` is the heading Claude shows and the suffix in `den-pack@howl` |
-| `.agents/plugins/marketplace.json` | `trail-pack` and `den-pack` only: Codex runs no hooks, so `howl-guard` is left out; the title Codex shows is "Howl Skills Hub" |
+| `howl-router/skills/route/SKILL.md` | the router skill `pack market` adds to every distribution: name the client and audience, run `pack route`, act on the answer; a table of every plugin, its skills and its install per client, which a client without a shell chooses from by description |
+| `.claude-plugin/marketplace.json` | `howl-router` and the three defined plugins; `howl` is the heading Claude shows and the suffix in `den-pack@howl` |
+| `.agents/plugins/marketplace.json` | `howl-router`, `trail-pack` and `den-pack`: Codex runs no hooks, so `howl-guard` is left out; the title Codex shows is "Howl Skills Hub" |
 | `<plugin>/.claude-plugin/plugin.json` | display name, version, description, author, for each plugin |
-| `<plugin>/plugin.json` | the Codex display fields, for the two Codex plugins |
+| `<plugin>/plugin.json` | the Codex display fields, for the Codex plugins |
 | `INSTALL.md` | the install command per plugin and client, and the Codex sparse add listing exactly the Codex plugins |
+
+Installed in Codex, the router reaches the model as `howl-router:route`; from a project holding
+the catalogue, `pack route "write up the meeting we just had" --client codex --audience developers`
+answers `use trail-notes 0.536`.
 
 Real clients read it the same way. `claude plugin validate --strict` passes; a scratch Claude
 installs `den-pack@howl` and `howl-guard@howl`; a scratch Codex lists `trail-pack@howl` and
 `den-pack@howl`, never `howl-guard`, and installs `den-pack`.
 
-`pack market --check examples/howl-plugins` fails on a missing or stale generated file, and a test
-runs it, with the bundle checks, on every `task check`.
+`pack market --check examples/howl-plugins` fails on a missing or stale generated file. A test
+imports `events.jsonl` and runs the same check, with the bundle checks, on every `task check`.
+
+The same history through a running Core (`ghcr.io/all-source-os/allsource-core-community`, 0.30.2)
+gives the same result: `pack --core http://localhost:3900 import examples/howl-plugins/events.jsonl`,
+then `queue`, `catalogue` and `market --check` all read it back over HTTP.
+
+### Routing a request
+
+With Prime in HTTP mode (`allsource-prime --mode http --data-dir ~/.prime/wolf-pack`, port 3905),
+`pack index` embeds every accepted entry and `pack route` picks one for a request, offering only
+what the client and audience may use:
+
+```console
+$ pack index
+indexed 2 entries in Prime
+
+$ pack route "write up the meeting we just had" --client claude-chat --audience everyone
+use trail-notes	0.536
+
+$ pack route "tighten the clippy lints on my rust workspace" --client codex --audience developers
+use den-lint	0.737
+
+$ pack route "tighten the clippy lints on my rust workspace" --client claude-chat --audience everyone
+no fit; closest trail-notes at 0.013, below 0.22
+
+$ pack route "bake a sourdough loaf" --client codex --audience developers
+no fit; closest trail-notes at 0.063, below 0.22
+
+$ pack route "onboard me, I'm new here" --client codex --audience new-joiners
+no fit; closest trail-notes at 0.203, below 0.22
+```
+
+`den-lint` is for developers in Claude Code or Codex, so Desktop Chat never sees it. `first-howl`
+has changes asked, so it is not in the catalogue and cannot be routed to. The numbers are cosine
+similarity; the floor (0.22) and the tie gap (0.03) come from the first hub and need re-measuring
+on a catalogue of real size.

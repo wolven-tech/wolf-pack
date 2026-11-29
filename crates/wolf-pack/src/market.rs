@@ -1,7 +1,8 @@
 //! Generate a distribution's marketplaces, plugin manifests and install guide.
 //!
-//! A distribution folder holds `hub.json` and one folder per plugin. From them this
-//! writes `.claude-plugin/marketplace.json` (every plugin), `.agents/plugins/
+//! A distribution folder holds `hub.json` (the marketplace's identity) and one folder
+//! per plugin; which plugins exist, and their details, come from `hub.plugin.defined`
+//! events (`events.rs`). From them this writes `.claude-plugin/marketplace.json` (every plugin), `.agents/plugins/
 //! marketplace.json` (only plugins Codex can run), each plugin's
 //! `.claude-plugin/plugin.json` and root `plugin.json` (the Codex display fields), and
 //! `INSTALL.md`. Every one of them is generated, so the two marketplaces, the two
@@ -10,6 +11,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::client::Client;
@@ -18,7 +20,8 @@ use crate::client::Client;
 pub type Files = BTreeMap<String, String>;
 
 /// What a plugin carries. Only Claude Code runs hooks and output styles.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum Content {
     Skills,
     Hooks,
@@ -26,7 +29,8 @@ pub enum Content {
 }
 
 impl Content {
-    fn parse(value: &str) -> Option<Content> {
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Content> {
         match value {
             "skills" => Some(Content::Skills),
             "hooks" => Some(Content::Hooks),
@@ -45,8 +49,8 @@ impl Content {
     }
 }
 
-/// One plugin as `hub.json` describes it.
-#[derive(Debug, Clone)]
+/// One plugin, as its latest `hub.plugin.defined` event describes it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Plugin {
     pub name: String,
     pub display_name: String,
@@ -77,62 +81,62 @@ pub struct Hub {
     pub repository: String,
     pub brand_color: String,
     pub plugins: Vec<Plugin>,
+    /// Plugin name → the skills its `bundle.json` lists, for plugins built from a source.
+    pub bundled: BTreeMap<String, Vec<String>>,
 }
 
-/// Read `hub.json` from a distribution folder.
-pub fn load(dist: &Path) -> Result<Hub, String> {
+impl Hub {
+    /// The plugin `pack market` adds to every distribution: a skill that routes a
+    /// request to the right entry. It holds only a skill, so every client gets it.
+    #[must_use]
+    pub fn router(&self) -> Plugin {
+        Plugin {
+            name: format!("{}-router", self.name),
+            display_name: format!("{}: find a skill", self.display_name),
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            description: format!(
+                "Finds the {} skill that fits a request, for your app and role, and loads or installs it.",
+                self.display_name
+            ),
+            category: "Productivity".into(),
+            audience: "everyone".into(),
+            contains: vec![Content::Skills],
+        }
+    }
+}
+
+/// Read the marketplace's identity from a distribution's `hub.json`, give it the
+/// plugins the event history defines, and the skills each plugin bundles.
+pub fn load(dist: &Path, plugins: Vec<Plugin>) -> Result<Hub, String> {
     let path = dist.join("hub.json");
     let text = std::fs::read_to_string(&path)
         .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     let json: Value =
         serde_json::from_str(&text).map_err(|e| format!("{} is not JSON: {e}", path.display()))?;
-    let at = |v: &Value, key: &str, what: &str| -> Result<String, String> {
-        v.get(key)
+    let at = |key: &str| -> Result<String, String> {
+        json.get(key)
             .and_then(Value::as_str)
             .map(str::to_string)
-            .ok_or_else(|| format!("{}: {what} has no \"{key}\"", path.display()))
+            .ok_or_else(|| format!("{} has no \"{key}\"", path.display()))
     };
-
-    let mut plugins = Vec::new();
-    for plugin in json
-        .get("plugins")
-        .and_then(Value::as_array)
-        .ok_or_else(|| format!("{}: no \"plugins\" list", path.display()))?
-    {
-        let name = at(plugin, "name", "a plugin")?;
-        let what = format!("plugin {name}");
-        let contains = plugin
-            .get("contains")
-            .and_then(Value::as_array)
-            .ok_or_else(|| format!("{}: {what} has no \"contains\"", path.display()))?
-            .iter()
-            .map(|c| {
-                c.as_str().and_then(Content::parse).ok_or_else(|| {
-                    format!(
-                        "{}: {what} contains {c}, not skills, hooks or output-style",
-                        path.display()
-                    )
-                })
-            })
-            .collect::<Result<_, _>>()?;
-        plugins.push(Plugin {
-            display_name: at(plugin, "display_name", &what)?,
-            version: at(plugin, "version", &what)?,
-            description: at(plugin, "description", &what)?,
-            category: at(plugin, "category", &what)?,
-            audience: at(plugin, "audience", &what)?,
-            contains,
-            name,
-        });
+    if plugins.is_empty() {
+        return Err("no plugin is defined: pack plugin define <name> ...".into());
     }
-
+    let mut bundled = BTreeMap::new();
+    for plugin in &plugins {
+        let dir = dist.join(&plugin.name);
+        if dir.join("bundle.json").is_file() {
+            bundled.insert(plugin.name.clone(), crate::bundle::spec(&dir)?);
+        }
+    }
     Ok(Hub {
-        name: at(&json, "name", "the hub")?,
-        display_name: at(&json, "display_name", "the hub")?,
-        owner: at(&json, "owner", "the hub")?,
-        repository: at(&json, "repository", "the hub")?,
-        brand_color: at(&json, "brand_color", "the hub")?,
+        name: at("name")?,
+        display_name: at("display_name")?,
+        owner: at("owner")?,
+        repository: at("repository")?,
+        brand_color: at("brand_color")?,
         plugins,
+        bundled,
     })
 }
 
@@ -140,11 +144,17 @@ pub fn load(dist: &Path) -> Result<Hub, String> {
 #[must_use]
 pub fn generate(hub: &Hub) -> Files {
     let mut files = Files::new();
-    let codex: Vec<&Plugin> = hub
-        .plugins
+    let router = hub.router();
+    let all: Vec<&Plugin> = std::iter::once(&router).chain(&hub.plugins).collect();
+    let codex: Vec<&Plugin> = all
         .iter()
+        .copied()
         .filter(|p| p.runs_in(Client::Codex))
         .collect();
+    files.insert(
+        format!("{}/skills/route/SKILL.md", router.name),
+        router_skill(hub),
+    );
 
     files.insert(
         ".claude-plugin/marketplace.json".into(),
@@ -152,7 +162,7 @@ pub fn generate(hub: &Hub) -> Files {
             "name": hub.name,
             "owner": { "name": hub.owner },
             "description": format!("{}: every plugin this hub publishes.", hub.display_name),
-            "plugins": hub.plugins.iter().map(|p| json!({
+            "plugins": all.iter().map(|p| json!({
                 "name": p.name,
                 "source": format!("./{}", p.name),
                 "category": p.category,
@@ -174,7 +184,7 @@ pub fn generate(hub: &Hub) -> Files {
         })),
     );
 
-    for plugin in &hub.plugins {
+    for plugin in &all {
         files.insert(
             format!("{}/.claude-plugin/plugin.json", plugin.name),
             pretty(&json!({
@@ -204,11 +214,70 @@ pub fn generate(hub: &Hub) -> Files {
         }
     }
 
-    files.insert("INSTALL.md".into(), install_guide(hub, &codex));
+    files.insert("INSTALL.md".into(), install_guide(hub, &all, &codex));
     files
 }
 
-fn install_guide(hub: &Hub, codex: &[&Plugin]) -> String {
+/// The router's instructions: name the client and audience, run `pack route`, act
+/// on the answer. The plugin table lets it install, and lets a client without a
+/// shell choose by description instead.
+fn router_skill(hub: &Hub) -> String {
+    let mut lines = vec![
+        "---".to_string(),
+        "name: route".into(),
+        format!(
+            "description: Finds the {} skill that fits a request and loads or installs it, for this app and the person's role. Use when asked \"is there a skill for\", \"which skill\", \"find a skill that\" or \"use the {}\".",
+            hub.display_name, hub.display_name
+        ),
+        "---".into(),
+        String::new(),
+        format!("# Find a {} skill", hub.display_name),
+        String::new(),
+        "Generated by `pack market`; do not edit by hand.".into(),
+        String::new(),
+        "1. Name your client: `claude-code` (a terminal, or the Claude Desktop Code tab), `codex`".into(),
+        "   (Codex CLI, IDE or desktop app), or `claude-chat` (Claude Desktop Chat, Cowork, claude.ai).".into(),
+        "2. Name the audience: `developers` when you can run `git rev-parse --is-inside-work-tree` and it".into(),
+        "   prints `true`; a group the person names; otherwise `everyone`.".into(),
+        "3. With a shell, run `pack route \"<the request, in the person's words>\" --client <client>".into(),
+        "   --audience <audience>`. Without one (`claude-chat`), or when `pack` or its Prime cannot be".into(),
+        "   reached, choose from the table below by description, keeping to plugins for that audience,".into(),
+        "   and say the hub's router was not used.".into(),
+        "4. Act on the answer:".into(),
+        "   - `use <skill>`: if the skill is already available, follow it. Otherwise find its plugin".into(),
+        "     below, ask before installing, then install it the way the table gives for your client and".into(),
+        "     say it takes effect in a new session.".into(),
+        "   - `ask <a> or <b>`: ask the person which of the two they mean.".into(),
+        "   - `no fit`: say no skill in the hub fits.".into(),
+        String::new(),
+        "| Plugin | Skills | For | Claude Code | Codex | Claude Desktop Chat |".into(),
+        "|---|---|---|---|---|---|".into(),
+    ];
+    for plugin in &hub.plugins {
+        let skills = hub
+            .bundled
+            .get(&plugin.name)
+            .map_or("(hand-written)".to_string(), |s| s.join(", "));
+        let codex = if plugin.runs_in(Client::Codex) {
+            format!("`codex plugin add {}@{}`", plugin.name, hub.name)
+        } else {
+            "not offered".into()
+        };
+        let chat = if plugin.runs_in(Client::ClaudeChat) {
+            format!("Customize → Plugins → {}", plugin.name)
+        } else {
+            "not offered".into()
+        };
+        lines.push(format!(
+            "| `{}`: {} | {skills} | {} | `claude plugin install {}@{}` | {codex} | {chat} |",
+            plugin.name, plugin.description, plugin.audience, plugin.name, hub.name
+        ));
+    }
+    lines.push(String::new());
+    lines.join("\n")
+}
+
+fn install_guide(hub: &Hub, all: &[&Plugin], codex: &[&Plugin]) -> String {
     let mut lines = vec![
         format!("# Installing {}", hub.display_name),
         String::new(),
@@ -217,7 +286,7 @@ fn install_guide(hub: &Hub, codex: &[&Plugin]) -> String {
         "| Plugin | For | Claude Code | Codex |".into(),
         "|---|---|---|---|".into(),
     ];
-    for plugin in &hub.plugins {
+    for plugin in all {
         let codex_cell = if plugin.runs_in(Client::Codex) {
             format!("`codex plugin add {}@{}`", plugin.name, hub.name)
         } else {

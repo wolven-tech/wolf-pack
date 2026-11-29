@@ -4,8 +4,12 @@
 pub mod bundle;
 pub mod catalogue;
 pub mod client;
+pub mod events;
 pub mod market;
+pub mod prime;
+pub mod router;
 pub mod source_git;
+pub mod store;
 
 #[cfg(test)]
 mod bundle_tests;
@@ -17,7 +21,13 @@ mod catalogue_tests;
 mod client_tests;
 
 #[cfg(test)]
+mod events_tests;
+
+#[cfg(test)]
 mod market_tests;
+
+#[cfg(test)]
+mod router_tests;
 
 #[cfg(test)]
 mod source_git_tests;

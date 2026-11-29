@@ -57,6 +57,39 @@ sources ──► adapters ──► catalogue events (AllSource Core) ──►
 Projections: `catalogue` (current entry state), `marketplace.claude` and `marketplace.codex` (what
 each client lists), `usage` (counts, last used per user and entry), `review_queue`.
 
+### Built so far
+
+The first events are in (`crates/wolf-pack/src/events.rs`), every type under the `hub.` prefix:
+
+| Event type | Entity | Payload |
+|---|---|---|
+| `hub.entry.submitted` | `entry:<name>` | the whole entry, and who submitted it |
+| `hub.entry.reviewed` | `entry:<name>` | `accepted`, `changes-asked` or `declined`, and the reviewer |
+| `hub.entry.deprecated` | `entry:<name>` | the reason |
+| `hub.plugin.defined` | `plugin:<name>` | the plugin's display name, version, description, category, audience and contents; the latest wins |
+
+The catalogue, the review queue and the plugin list are folds over the `hub.` history in the CLI,
+so the same events give the same catalogue from either backend:
+
+- **Embedded:** `allsource-core` 0.30.2 with `embedded` and `embedded-projections`, data under
+  `.wolf-pack/` (WAL and Parquet), WAL synced on every write, `shutdown()` before the process exits.
+  Opening the store replays its whole history.
+- **HTTP:** a running Core, `POST /api/v1/events` and `GET /api/v1/events/query`, paged 500 at a
+  time with `limit` and `offset`. Measured against Core 0.30.2: an event ingested without a
+  `tenant_id` is filed under `default`, but a query without one returns nothing, so pack names the
+  tenant (`--tenant`, default `default`) on every call.
+
+Routing runs on one local Prime in `--mode http` (the single writer; open question 5), with its
+own data directory. `pack index` stores one vector per accepted entry, embedded by Prime from the
+entry's name, kind, description and tags; `pack route` searches with the request's own words,
+keeps only entries the catalogue offers the client and audience, and applies the floor and gap
+(`crates/wolf-pack/src/router.rs`). Prime's routes are under `/api/v1/prime/`; search results
+carry the stored id prefixed `vec:`.
+
+`hub.json` keeps only the marketplace's identity; plugins come from `hub.plugin.defined`. A history
+moves between stores as JSON lines (`pack export`, `pack import`), which is also how the example
+distribution keeps its history reviewable in git.
+
 ### Prime
 
 Each entry projects to a `skill` node with its embedding text (name, kind, tagline, description,
@@ -86,16 +119,15 @@ not identify the user.
 
 ## Open questions
 
-1. **Browse and curate UI.** Extend AllSource's web dashboard with catalogue pages, render a static
-   site from the projection, or make the router plus a CLI the only surface? Decides who can curate
-   without a terminal.
+1. **Browse and curate UI.** Decided 2026-11-29: no UI. `pack` and the router skill are the only
+   surfaces, and curators use a terminal (`pack queue`, `pack review`).
 2. **Tenancy.** One AllSource tenant per hub, or one per organisation with hubs inside it?
 3. **Comments.** Native events, or keep comments where people already talk (GitHub, Slack) and
    reference them?
 4. **Identity for `skill.used`.** Per-user streams need a user id the client hook can see without
    collecting more than name and time.
-5. **Prime single writer.** Each local session starts its own Prime and only the first writes; the
-   hub needs one shared HTTP-mode Prime or Core as the writer.
+5. **Prime single writer.** Decided 2026-11-29: one Prime in `--mode http` with a data directory of
+   its own is the writer; for now it runs locally, later it syncs to a wolven-tech tenant.
 
 ## Slices
 
@@ -103,11 +135,14 @@ Classified by confidence, not size (rock: bet it; sand: shape first; water: spik
 
 | Slice | Confidence | What moves it up |
 |---|---|---|
-| Domain types: entry, kind, client, audience, events | rock | |
-| Git-repo source adapter with link-following bundler | rock | the first hub's bundler is the reference |
-| Marketplace generation for Claude and Codex, with gates | rock | |
-| Catalogue events and projections in AllSource Core | sand | settle the event schema against one real catalogue |
-| Router skill on Prime with client and audience filters | sand | re-measure thresholds on a wolf-pack catalogue |
+| Domain types: entry, kind, client, audience, events | built | |
+| Git-repo source adapter with link-following bundler | built | |
+| Marketplace generation for Claude and Codex, with gates | built | |
+| Catalogue events in AllSource Core, embedded and HTTP | built | |
+| Routing on Prime with client and audience filters (`pack index`, `pack route`) | built | |
+| Router skill shipped in each client's marketplace, calling `pack route` | rock | |
+| Thresholds re-measured on a catalogue of real size | sand | a real source imported and reviewed |
+| Sync to a hosted tenant | rock | a wolven-tech tenant and its key in 1Password |
 | Usage stream and context-hygiene report | sand | open question 4 |
-| Browse and curate UI | water | spike open question 1 |
+| Browse and curate UI | decided: none | |
 | Notion catalogue import | sand | one export to test against |

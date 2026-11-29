@@ -4,7 +4,8 @@
 //! client is a new variant here rather than prose in three places.
 
 /// An agent app that runs hub entries.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum Client {
     /// Claude Code in a terminal or the Claude Desktop Code tab.
     ClaudeCode,

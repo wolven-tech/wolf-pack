@@ -1,59 +1,340 @@
-//! pack — build a skill hub from a source of skills.
+//! pack — build a skill hub from a source of skills, catalogued in `AllSource`.
 //!
-//! Usage:
-//!   pack --version
-//!   pack clients
-//!   pack install <client> <plugin> <marketplace>
-//!   pack scan <source-dir> [--client <client> --audience <audience>]
+//! Usage: pack [--store <dir> | --core <url> [--tenant <id>]] <command>
+//!
+//! Catalogue (events in `AllSource`; `--store` is an embedded store, default
+//! `.wolf-pack`; `--core` a running Core, e.g. `http://localhost:3900`, tenant
+//! `default` unless `--tenant` names one):
+//!   pack submit <source-dir> [--as <who>]        a source's skills as hub.entry.submitted
+//!   pack review <name> accept|changes|decline [--as <who>]
+//!   pack queue                                   every submission and its latest verdict
+//!   pack catalogue [--client <c> --audience <a>] accepted entries, optionally filtered
+//!   pack plugin define <name> --display-name <..> --version <..> --description <..>
+//!        --category <..> --audience <..> --contains skills[,hooks,output-style]
+//!   pack market [--check] <dist-dir>             marketplaces from hub.json and the plugins defined
+//!   pack import <events.jsonl> | pack export [<events.jsonl>]   move a history between stores
+//!
+//! Routing (Prime in `--mode http`; `--prime`, default `http://localhost:3905`):
+//!   pack index                                   embed every accepted entry in Prime
+//!   pack route "<request>" --client <c> --audience <a>   the entry that fits, ask, or none
+//!
+//! Without a store:
+//!   pack --version | pack clients | pack install <client> <plugin> <marketplace>
+//!   pack scan <source-dir> [--client <c> --audience <a>]
 //!   pack bundle [--check] <source-dir> <plugin-dir>
-//!   pack market [--check] <dist-dir>
-//!
-//! `scan` lists a git source's skills as catalogue entries; with `--client` and
-//! `--audience` it keeps only what a router in that client would offer that audience.
-//! `bundle` writes the skills a plugin's `bundle.json` lists, and every file they
-//! link to, into the plugin; with `--check` it writes nothing and fails on a stale copy.
-//! `market` writes a distribution's two marketplaces, plugin manifests and install
-//! guide from its `hub.json`; `--check` fails on a missing or stale one.
 
 use std::path::Path;
 use std::process::ExitCode;
 
-use wolf_pack::catalogue::Audience;
+use wolf_pack::catalogue::{Audience, Entry, Event, Verdict};
 use wolf_pack::client::{Client, Install};
-use wolf_pack::{bundle, market, source_git};
+use wolf_pack::market::{Content, Plugin};
+use wolf_pack::prime::Prime;
+use wolf_pack::router::{self, Decision};
+use wolf_pack::store::{EmbeddedStore, HttpStore, Store};
+use wolf_pack::{bundle, events, market, source_git};
 
-const USAGE: &str = "usage: pack --version | pack clients | pack install <client> <plugin> <marketplace> | pack scan <source-dir> [--client <client> --audience <audience>] | pack bundle [--check] <source-dir> <plugin-dir> | pack market [--check] <dist-dir>";
+const USAGE: &str = "usage: pack [--store <dir> | --core <url>] <submit|review|queue|catalogue|plugin define|market|import|export|scan|bundle|clients|install|--version> ... (see pack --help)";
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let raw: Vec<String> = std::env::args().skip(1).collect();
+    let (target, args) = split_store_flags(&raw);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let result = match args.as_slice() {
-        ["--version" | "-V"] => Ok(format!("pack {}", env!("CARGO_PKG_VERSION"))),
-        ["clients"] => Ok(clients()),
-        ["install", name, plugin, marketplace] => {
-            client(name).map(|c| match c.install(plugin, marketplace) {
-                Install::Command(text) | Install::Ui(text) => text,
-            })
-        }
-        ["scan", dir] => scan(dir, None),
-        ["scan", dir, "--client", name, "--audience", audience] => {
-            client(name).and_then(|c| scan(dir, Some(&(c, Audience::parse(audience)))))
-        }
-        ["bundle", source, plugin] => run_bundle(source, plugin, false),
-        ["bundle", "--check", source, plugin] => run_bundle(source, plugin, true),
-        ["market", dist] => run_market(dist, false),
-        ["market", "--check", dist] => run_market(dist, true),
-        _ => Err(USAGE.to_string()),
-    };
-    match result {
+    match run(&target, &args) {
         Ok(text) => {
-            println!("{text}");
+            if !text.is_empty() {
+                println!("{text}");
+            }
             ExitCode::SUCCESS
         }
         Err(message) => {
             eprintln!("{message}");
             ExitCode::FAILURE
         }
+    }
+}
+
+enum Target {
+    Embedded(String),
+    Core { url: String, tenant: String },
+}
+
+/// The Prime the routing commands use; set by `--prime`.
+static PRIME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+fn prime() -> Prime {
+    Prime::new(PRIME.get().map_or("http://localhost:3905", String::as_str))
+}
+
+fn split_store_flags(raw: &[String]) -> (Target, Vec<String>) {
+    let mut store = ".wolf-pack".to_string();
+    let mut core: Option<String> = None;
+    let mut tenant = "default".to_string();
+    let mut rest = Vec::new();
+    let mut iter = raw.iter();
+    while let Some(arg) = iter.next() {
+        match (arg.as_str(), iter.clone().next()) {
+            ("--store", Some(dir)) => {
+                store.clone_from(dir);
+                iter.next();
+            }
+            ("--prime", Some(url)) => {
+                let _ = PRIME.set(url.clone());
+                iter.next();
+            }
+            ("--core", Some(url)) => {
+                core = Some(url.clone());
+                iter.next();
+            }
+            ("--tenant", Some(id)) => {
+                tenant.clone_from(id);
+                iter.next();
+            }
+            _ => rest.push(arg.clone()),
+        }
+    }
+    let target = match core {
+        Some(url) => Target::Core { url, tenant },
+        None => Target::Embedded(store),
+    };
+    (target, rest)
+}
+
+fn open(target: &Target) -> Result<Box<dyn Store>, String> {
+    Ok(match target {
+        Target::Embedded(dir) => Box::new(EmbeddedStore::open(Path::new(dir))?),
+        Target::Core { url, tenant } => Box::new(HttpStore::new(url, tenant)),
+    })
+}
+
+fn run(target: &Target, args: &[&str]) -> Result<String, String> {
+    match args {
+        ["--version" | "-V"] => Ok(format!("pack {}", env!("CARGO_PKG_VERSION"))),
+        ["--help" | "-h"] => Ok(include_str!("main.rs")
+            .lines()
+            .take_while(|l| l.starts_with("//!"))
+            .map(|l| l.trim_start_matches("//!").trim_start_matches(' '))
+            .collect::<Vec<_>>()
+            .join("\n")),
+        ["clients"] => Ok(clients()),
+        ["install", name, plugin, marketplace] => {
+            client(name).map(|c| match c.install(plugin, marketplace) {
+                Install::Command(text) | Install::Ui(text) => text,
+            })
+        }
+        ["scan", dir, rest @ ..] => {
+            let entries = source_git::scan(Path::new(dir))?;
+            Ok(table(&entries, session(rest)?.as_ref()))
+        }
+        ["bundle", source, plugin] => run_bundle(source, plugin, false),
+        ["bundle", "--check", source, plugin] => run_bundle(source, plugin, true),
+        ["submit", dir, rest @ ..] => with_store(target, |store| submit(store, dir, &who(rest))),
+        ["review", name, verdict, rest @ ..] => {
+            with_store(target, |store| review(store, name, verdict, &who(rest)))
+        }
+        ["queue"] => with_store(target, |store| queue(store.as_ref())),
+        ["index"] => with_store(target, |store| index(store.as_ref())),
+        ["route", request, "--client", name, "--audience", audience] => {
+            let session = (client(name)?, Audience::parse(audience));
+            with_store(target, |store| route(store.as_ref(), request, &session))
+        }
+        ["catalogue", rest @ ..] => {
+            let filter = session(rest)?;
+            with_store(target, |store| {
+                Ok(table(
+                    &events::catalogue(&store.history()?)?,
+                    filter.as_ref(),
+                ))
+            })
+        }
+        ["plugin", "define", name, rest @ ..] => {
+            let plugin = plugin_from_flags(name, rest)?;
+            with_store(target, |store| {
+                store.append(&events::define(&plugin))?;
+                Ok(format!("defined plugin {name} {}", plugin.version))
+            })
+        }
+        ["market", dist] => with_store(target, |store| run_market(store.as_ref(), dist, false)),
+        ["market", "--check", dist] => {
+            with_store(target, |store| run_market(store.as_ref(), dist, true))
+        }
+        ["import", file] => {
+            let text =
+                std::fs::read_to_string(file).map_err(|e| format!("cannot read {file}: {e}"))?;
+            let history = events::import(&text)?;
+            with_store(target, |store| {
+                for event in &history {
+                    store.append(event)?;
+                }
+                Ok(format!("imported {} events", history.len()))
+            })
+        }
+        ["export"] => with_store(target, |store| {
+            Ok(events::export(&store.history()?).trim_end().to_string())
+        }),
+        ["export", file] => with_store(target, |store| {
+            let history = store.history()?;
+            std::fs::write(file, events::export(&history))
+                .map_err(|e| format!("cannot write {file}: {e}"))?;
+            Ok(format!("exported {} events to {file}", history.len()))
+        }),
+        _ => Err(USAGE.to_string()),
+    }
+}
+
+/// Run `action` against the store, then close it so every write is durable.
+fn with_store(
+    target: &Target,
+    action: impl FnOnce(&mut Box<dyn Store>) -> Result<String, String>,
+) -> Result<String, String> {
+    let mut store = open(target)?;
+    let result = action(&mut store);
+    store.close()?;
+    result
+}
+
+fn submit(store: &mut Box<dyn Store>, dir: &str, submitter: &str) -> Result<String, String> {
+    let known = events::review_queue(&store.history()?)?;
+    let mut added = Vec::new();
+    for entry in source_git::scan(Path::new(dir))? {
+        if known.iter().any(|(e, _)| e == &entry) {
+            continue;
+        }
+        added.push(entry.name.clone());
+        store.append(&events::record(&Event::Submitted {
+            entry,
+            submitter: submitter.to_string(),
+        }))?;
+    }
+    Ok(if added.is_empty() {
+        "nothing new to submit".into()
+    } else {
+        format!("submitted: {}", added.join(", "))
+    })
+}
+
+fn review(
+    store: &mut Box<dyn Store>,
+    name: &str,
+    verdict: &str,
+    reviewer: &str,
+) -> Result<String, String> {
+    let verdict = match verdict {
+        "accept" => Verdict::Accepted,
+        "changes" => Verdict::ChangesAsked,
+        "decline" => Verdict::Declined,
+        other => {
+            return Err(format!(
+                "unknown verdict {other}: accept, changes or decline"
+            ));
+        }
+    };
+    if !events::review_queue(&store.history()?)?
+        .iter()
+        .any(|(e, _)| e.name == name)
+    {
+        return Err(format!("nothing named {name} was submitted"));
+    }
+    store.append(&events::record(&Event::Reviewed {
+        name: name.to_string(),
+        verdict,
+        reviewer: reviewer.to_string(),
+    }))?;
+    Ok(format!("{name}: {verdict:?}"))
+}
+
+fn index(store: &dyn Store) -> Result<String, String> {
+    let catalogue = events::catalogue(&store.history()?)?;
+    let prime = prime();
+    for entry in &catalogue {
+        prime.upsert(
+            &router::vector_id(&entry.name),
+            &router::embedding_text(entry),
+        )?;
+    }
+    Ok(format!("indexed {} entries in Prime", catalogue.len()))
+}
+
+fn route(store: &dyn Store, request: &str, session: &(Client, Audience)) -> Result<String, String> {
+    let catalogue = events::catalogue(&store.history()?)?;
+    let hits = prime().search(request, 25)?;
+    Ok(
+        match router::decide(&hits, &catalogue, session.0, &session.1) {
+            Decision::Use { entry, score } => format!("use {entry}\t{score:.3}"),
+            Decision::Ask { first, second } => format!(
+                "ask {} ({:.3}) or {} ({:.3})",
+                first.0, first.1, second.0, second.1
+            ),
+            Decision::NoFit {
+                best: Some((closest, cosine)),
+            } => format!(
+                "no fit; closest {closest} at {cosine:.3}, below {}",
+                router::FLOOR
+            ),
+            Decision::NoFit { best: None } => "no fit; nothing offered here".into(),
+        },
+    )
+}
+
+fn queue(store: &dyn Store) -> Result<String, String> {
+    let mut rows = vec!["name\tverdict\taudience\tsource".to_string()];
+    for (entry, verdict) in events::review_queue(&store.history()?)? {
+        let verdict = verdict.map_or("in review".to_string(), |v| format!("{v:?}"));
+        rows.push(format!(
+            "{}\t{verdict}\t{}\t{}",
+            entry.name,
+            entry.audience.label(),
+            entry.source.path
+        ));
+    }
+    Ok(rows.join("\n"))
+}
+
+fn plugin_from_flags(name: &str, flags: &[&str]) -> Result<Plugin, String> {
+    let value = |flag: &str| {
+        flags
+            .windows(2)
+            .find(|pair| pair[0] == flag)
+            .map(|pair| pair[1].to_string())
+            .ok_or_else(|| format!("plugin define needs {flag} <value>"))
+    };
+    let contains = value("--contains")?
+        .split(',')
+        .map(|c| {
+            Content::parse(c.trim())
+                .ok_or_else(|| format!("unknown content {c}: skills, hooks or output-style"))
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(Plugin {
+        name: name.to_string(),
+        display_name: value("--display-name")?,
+        version: value("--version")?,
+        description: value("--description")?,
+        category: value("--category")?,
+        audience: value("--audience")?,
+        contains,
+    })
+}
+
+fn run_market(store: &dyn Store, dist: &str, check: bool) -> Result<String, String> {
+    let dir = Path::new(dist);
+    let hub = market::load(dir, events::plugins(&store.history()?)?)?;
+    let files = market::generate(&hub);
+    if !check {
+        market::write(dir, &files)?;
+        return Ok(format!("{dist}: wrote {} files", files.len()));
+    }
+    let problems = market::check(dir, &files);
+    if problems.is_empty() {
+        Ok(format!(
+            "{dist}: {} generated files are current",
+            files.len()
+        ))
+    } else {
+        Err(format!(
+            "{}\nregenerate: pack market {dist}",
+            problems.join("\n")
+        ))
     }
 }
 
@@ -75,29 +356,50 @@ fn run_bundle(source: &str, plugin: &str, check: bool) -> Result<String, String>
     }
 }
 
-fn run_market(dist: &str, check: bool) -> Result<String, String> {
-    let dir = Path::new(dist);
-    let files = market::generate(&market::load(dir)?);
-    if !check {
-        market::write(dir, &files)?;
-        return Ok(format!("{dist}: wrote {} files", files.len()));
-    }
-    let problems = market::check(dir, &files);
-    if problems.is_empty() {
-        Ok(format!(
-            "{dist}: {} generated files are current",
-            files.len()
-        ))
-    } else {
-        Err(format!(
-            "{}\nregenerate: pack market {dist}",
-            problems.join("\n")
-        ))
+/// `--as <who>`, else `$USER`, else "unknown".
+fn who(flags: &[&str]) -> String {
+    flags
+        .windows(2)
+        .find(|pair| pair[0] == "--as")
+        .map(|pair| pair[1].to_string())
+        .or_else(|| std::env::var("USER").ok())
+        .unwrap_or_else(|| "unknown".into())
+}
+
+fn session(flags: &[&str]) -> Result<Option<(Client, Audience)>, String> {
+    match flags {
+        [] => Ok(None),
+        ["--client", name, "--audience", audience] => {
+            Ok(Some((client(name)?, Audience::parse(audience))))
+        }
+        _ => Err(format!(
+            "expected --client <client> --audience <audience>\n{USAGE}"
+        )),
     }
 }
 
 fn client(name: &str) -> Result<Client, String> {
     Client::parse(name).ok_or_else(|| format!("unknown client {name}\n{USAGE}"))
+}
+
+fn table(entries: &[Entry], session: Option<&(Client, Audience)>) -> String {
+    let mut rows = vec!["name\taudience\tworks with\tsource".to_string()];
+    for entry in entries {
+        if let Some((client, audience)) = session
+            && !entry.offered(*client, audience)
+        {
+            continue;
+        }
+        let works_with: Vec<&str> = entry.works_with.iter().map(|c| c.name()).collect();
+        rows.push(format!(
+            "{}\t{}\t{}\t{}",
+            entry.name,
+            entry.audience.label(),
+            works_with.join(","),
+            entry.source.path
+        ));
+    }
+    rows.join("\n")
 }
 
 fn clients() -> String {
@@ -115,27 +417,6 @@ fn clients() -> String {
         ));
     }
     rows.join("\n")
-}
-
-fn scan(dir: &str, session: Option<&(Client, Audience)>) -> Result<String, String> {
-    let entries = source_git::scan(Path::new(dir))?;
-    let mut rows = vec!["name\taudience\tworks with\tsource".to_string()];
-    for entry in entries {
-        if let Some((client, audience)) = session
-            && !entry.offered(*client, audience)
-        {
-            continue;
-        }
-        let works_with: Vec<&str> = entry.works_with.iter().map(|c| c.name()).collect();
-        rows.push(format!(
-            "{}\t{}\t{}\t{}",
-            entry.name,
-            entry.audience.label(),
-            works_with.join(","),
-            entry.source.path
-        ));
-    }
-    Ok(rows.join("\n"))
 }
 
 fn yes_no(value: bool) -> &'static str {

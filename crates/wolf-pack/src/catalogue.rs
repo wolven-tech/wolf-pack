@@ -3,10 +3,13 @@
 //! An entry's current state is a fold over its events; nothing edits an entry in
 //! place. Field names follow `docs/concepts/hub-capabilities.md` section 1.
 
+use serde::{Deserialize, Serialize};
+
 use crate::client::Client;
 
 /// What an entry is, as the catalogue lists it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Kind {
     Skill,
     Hook,
@@ -14,7 +17,8 @@ pub enum Kind {
 }
 
 /// Where an entry stands in its life.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Status {
     Proposed,
     Draft,
@@ -22,8 +26,10 @@ pub enum Status {
     Deprecated,
 }
 
-/// Who should be offered an entry.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Who should be offered an entry. Stored as its label: `everyone`, `developers`
+/// or a group name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "String", into = "String")]
 pub enum Audience {
     Everyone,
     Developers,
@@ -51,15 +57,27 @@ impl Audience {
     }
 }
 
+impl From<String> for Audience {
+    fn from(value: String) -> Self {
+        Audience::parse(&value)
+    }
+}
+
+impl From<Audience> for String {
+    fn from(audience: Audience) -> Self {
+        audience.label().to_string()
+    }
+}
+
 /// Where an entry's files live: a source adapter's name and the path inside it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SourceRef {
     pub adapter: String,
     pub path: String,
 }
 
 /// One catalogue entry, as the projection shows it now.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     pub name: String,
     pub description: String,
@@ -103,7 +121,8 @@ pub enum Event {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum Verdict {
     Accepted,
     ChangesAsked,
