@@ -58,6 +58,11 @@ tasks:
       - env -C {{.PROJECT}} PATH="{{.BIN}}:$PATH" WOLF_PACK_HOME={{.DEMO}}/home timeout 280 claude -p "{{.USE}}" --allowedTools Read Skill
       - echo "== 7. what the router's hook recorded"
       - env WOLF_PACK_HOME={{.DEMO}}/home {{.BIN}}/pack usage
+      - echo "== 8. hygiene - sync the uses into the catalogue store, then both views"
+      - env -C {{.PROJECT}} WOLF_PACK_HOME={{.DEMO}}/home {{.BIN}}/pack usage sync
+      - env -C {{.PROJECT}} WOLF_PACK_HOME={{.DEMO}}/home {{.BIN}}/pack hygiene --curator
+      - echo
+      - env -C {{.PROJECT}} WOLF_PACK_HOME={{.DEMO}}/home {{.BIN}}/pack hygiene --hub howl
 
   demo:codex:
     desc: "End to end in Codex: build the hub (demo:hub), add it to Codex, then one codex exec finds and installs trail-pack and a second uses it. Codex has no project scope, so the marketplace goes into the user's Codex and is removed at the end. Needs a local Prime on :3905 and a signed-in codex"

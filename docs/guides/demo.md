@@ -38,6 +38,7 @@ Everything happens in a fresh `mktemp -d` folder (`$DEMO` below), from copies of
 | 6. Session one | `claude -p "Is there a Howl Skills Hub skill for writing up the meeting we just had? …"` | the agent loads `howl-router:howl`, runs `pack route`, and installs `trail-pack@howl` at project scope |
 | 7. Session two | `claude -p "Write up the meeting in standup.txt. …"` | the agent uses `trail-pack:trail-notes` on `examples/demo/standup.txt`, a fictional transcript |
 | 8. Usage | `pack usage`, with `WOLF_PACK_HOME` in the demo folder | the router's hook recorded session two's load: `trail-notes 1 1 <today> 1`. The router's own skill is not counted |
+| 9. Hygiene | `pack usage sync`, `pack hygiene --curator`, `pack hygiene --hub howl` | the use lands in the demo's catalogue store; the curator view says `trail-notes` keep and `den-lint` deprecate candidate; the personal view says `trail-pack` keep |
 
 When the task ends, deferred steps uninstall both plugins and remove the `howl` marketplace.
 Project scope keeps the plugins out of other projects, but Claude Code still records the

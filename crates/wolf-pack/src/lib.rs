@@ -5,6 +5,7 @@ pub mod bundle;
 pub mod catalogue;
 pub mod client;
 pub mod events;
+pub mod hygiene;
 pub mod market;
 pub mod prime;
 pub mod router;
@@ -23,6 +24,9 @@ mod client_tests;
 
 #[cfg(test)]
 mod events_tests;
+
+#[cfg(test)]
+mod hygiene_tests;
 
 #[cfg(test)]
 mod market_tests;

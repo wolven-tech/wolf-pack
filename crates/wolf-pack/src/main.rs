@@ -22,6 +22,9 @@
 //!   pack used <plugin>:<skill> --client <c>     record one use as hub.entry.used
 //!   pack used --hook claude-code --plugins <a,b>   the same, from a `PostToolUse` hook on stdin
 //!   pack usage [--days <n>]                      uses per entry in the last n days (30)
+//!   pack usage sync                              send uses not yet sent to the store or --core
+//!   pack hygiene --hub <name> [--days <n>]       this machine's installed hub plugins against their use
+//!   pack hygiene --curator [--days <n>]          every catalogue entry against the uses in the store
 //!
 //! Without a store:
 //!   pack --version | pack clients | pack install <client> <plugin> <marketplace>
@@ -38,7 +41,7 @@ use wolf_pack::market::{Content, Plugin};
 use wolf_pack::prime::Prime;
 use wolf_pack::router::{self, Decision};
 use wolf_pack::store::{EmbeddedStore, HttpStore, Store};
-use wolf_pack::{bundle, events, market, source_git, usage};
+use wolf_pack::{bundle, events, hygiene, market, source_git, usage};
 
 const USAGE: &str = "usage: pack [--store <dir> | --core <url>] <submit|review|queue|catalogue|plugin define|market|import|export|scan|bundle|clients|install|--version> ... (see pack --help)";
 
@@ -148,10 +151,15 @@ fn run(target: &Target, args: &[&str]) -> Result<String, String> {
             used(plugin, skill, client(name)?)
         }
         ["usage"] => usage_table(30),
-        ["usage", "--days", days] => usage_table(
-            days.parse()
-                .map_err(|_| format!("--days takes a number, got {days}"))?,
-        ),
+        ["usage", "--days", days] => usage_table(number(days)?),
+        ["usage", "sync"] => with_store(target, |store| usage_sync(store, target)),
+        ["hygiene", "--hub", hub] => hygiene_personal(hub, 30),
+        ["hygiene", "--hub", hub, "--days", days] => hygiene_personal(hub, number(days)?),
+        ["hygiene", "--curator"] => with_store(target, |store| hygiene_curator(store.as_ref(), 30)),
+        ["hygiene", "--curator", "--days", days] => {
+            let days = number(days)?;
+            with_store(target, |store| hygiene_curator(store.as_ref(), days))
+        }
         ["submit", dir, rest @ ..] => with_store(target, |store| submit(store, dir, &who(rest))),
         ["review", name, verdict, rest @ ..] => {
             with_store(target, |store| review(store, name, verdict, &who(rest)))
@@ -405,6 +413,115 @@ fn used_from_hook(plugins: &str) -> Result<(), String> {
         used(&plugin, &skill, Client::ClaudeCode)?;
     }
     Ok(())
+}
+
+fn number(text: &str) -> Result<u64, String> {
+    text.parse()
+        .map_err(|_| format!("--days takes a number, got {text}"))
+}
+
+/// This machine's recorded uses, oldest first; none when nothing was recorded.
+fn local_uses() -> Result<Vec<wolf_pack::store::Recorded>, String> {
+    match std::fs::read_to_string(usage::home()?.join("usage.jsonl")) {
+        Ok(text) => events::import(&text),
+        Err(_) => Ok(Vec::new()),
+    }
+}
+
+/// Append the local uses not yet sent to `target`, remembering how far each target got.
+fn usage_sync(store: &mut Box<dyn Store>, target: &Target) -> Result<String, String> {
+    let home = usage::home()?;
+    let key = match target {
+        Target::Embedded(dir) => format!("store:{dir}"),
+        Target::Core { url, tenant } => format!("core:{url}#{tenant}"),
+    };
+    let path = home.join("usage.synced");
+    let mut sent: serde_json::Map<String, serde_json::Value> = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    let done = sent
+        .get(&key)
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|n| usize::try_from(n).ok())
+        .unwrap_or(0);
+    let uses = local_uses()?;
+    for recorded in uses.iter().skip(done) {
+        store.append(recorded)?;
+    }
+    let count = uses.len().saturating_sub(done);
+    sent.insert(key, serde_json::json!(uses.len()));
+    std::fs::write(&path, serde_json::Value::Object(sent).to_string())
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    Ok(format!("sent {count} uses, {} in all", uses.len()))
+}
+
+/// Run a client's plugin list and parse its JSON; `None` when the client is not here.
+/// The child is killed and reaped if it outlives 30 seconds.
+fn plugin_list(program: &str, args: &[&str]) -> Option<serde_json::Value> {
+    let mut child = std::process::Command::new(program)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
+    // Drained while the child runs, so a list larger than the pipe buffer cannot stall it.
+    let mut stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut out = String::new();
+        stdout.read_to_string(&mut out).map(|_| out)
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = reader.join();
+                return None;
+            }
+        }
+    }
+    let out = reader.join().ok()?.ok()?;
+    serde_json::from_str(&out).ok()
+}
+
+fn hygiene_personal(hub: &str, days: u64) -> Result<String, String> {
+    let mut installed = Vec::new();
+    let mut seen = Vec::new();
+    if let Some(list) = plugin_list("claude", &["plugin", "list", "--json"]) {
+        installed.extend(hygiene::installed_in_claude(&list, hub));
+        seen.push("Claude Code");
+    }
+    if let Some(list) = plugin_list("codex", &["plugin", "list", "--json"]) {
+        installed.extend(hygiene::installed_in_codex(&list, hub));
+        seen.push("Codex");
+    }
+    let since = usage::now().saturating_sub(days * 86_400);
+    Ok(format!(
+        "# {hub}: installed plugins against use on this machine\n\nRead: {}; uses from {}.\n\n{}",
+        if seen.is_empty() {
+            "no client found".into()
+        } else {
+            seen.join(" and ")
+        },
+        usage::home()?.join("usage.jsonl").display(),
+        hygiene::personal(&installed, &local_uses()?, hub, since, days)
+    ))
+}
+
+fn hygiene_curator(store: &dyn Store, days: u64) -> Result<String, String> {
+    let history = store.history()?;
+    let since = usage::now().saturating_sub(days * 86_400);
+    Ok(format!(
+        "# Catalogue entries against recorded use\n\nUses are the `hub.entry.used` events in this store; run `pack usage sync` on each machine first. Codex and Desktop Chat use is not recorded.\n\n{}",
+        hygiene::curator(&events::catalogue(&history)?, &history, since, days)
+    ))
 }
 
 fn usage_table(days: u64) -> Result<String, String> {

@@ -118,12 +118,12 @@ Decided: the install id. Counts stay honest for "unused for 30 days" (any user c
 
 | Slice | Confidence | What moves it up |
 |---|---|---|
-| `hub.entry.used` event, fold, `pack used`, local usage store | rock | |
-| Identity: install id | rock | |
-| Claude Code capture hook in the router plugin | rock | |
+| `hub.entry.used` event, fold, `pack used`, local usage store | built | |
+| Identity: install id | built | |
+| Claude Code capture hook in the router plugin | built | |
 | Codex capture hook | sand | one interactive Codex session where the person trusts the hook, then one captured input for a shell read of `SKILL.md` |
-| `pack usage sync` to Core | rock | |
-| `pack hygiene`, both views | rock after the first slice | |
+| `pack usage sync` to a store or Core | built: one offset per target in `~/.wolf-pack/usage.synced` | |
+| `pack hygiene`, both views | built; a hub with no recorded use on this machine gets "no signal", never "uninstall" | |
 | `hub.route.decided` events | rock | |
 | Desktop Chat usage | not possible today | a client that exposes skill use |
 

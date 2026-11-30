@@ -101,6 +101,9 @@ transcript. Both clean up after themselves. Steps, recorded runs and what they d
 | Move history | `pack export` / `pack import` | the events as JSON lines, so a history is reviewable in git and loads into any store |
 | Record use | `"usage": true` in `hub.json`, then the router's hook runs `pack used` | one `hub.entry.used` per load of a hub skill in Claude Code: skill, client, a random install id, time; never the request |
 | Read use | `pack usage [--days <n>]` | per entry: uses in the window, all uses, last used, installs |
+| Share use | `pack usage sync` (with `--store` or `--core`) | this machine's uses not yet sent, appended to the hub's store |
+| Hygiene, personal | `pack hygiene --hub <name>` | each installed plugin of that hub in Claude Code and Codex against this machine's use: keep, or the exact uninstall; "no signal" where nothing can be judged |
+| Hygiene, curator | `pack hygiene --curator` | each catalogue entry against the uses in the store: keep, deprecate candidate, or unknown when Desktop Chat can use it |
 
 `--core http://localhost:3900` points any catalogue command at a running Core instead of the
 embedded store; `--tenant` names the tenant.
@@ -142,7 +145,7 @@ of them wolf-pack covers, is in [hub capabilities](docs/concepts/hub-capabilitie
 | One Prime writer | `pack index` | Prime in `--mode http` is the single writer; two hubs indexing one Prime overwrite each other's entries |
 | No hosted tenant yet | `--core`, `--tenant` | everything runs against a local store or Core; syncing to a hosted tenant is optional and not built |
 | Desktop Chat not run end to end | `task demo`, `task demo:codex` | the demos drive Claude Code and Codex; Desktop Chat has no shell and chooses from the router's table by description, which has not been run |
-| Usage is local and Claude Code only | `crates/wolf-pack/src/usage.rs` | each machine keeps its own `usage.jsonl`; the sync to Core, the Codex hook (which needs the person to trust it) and the `pack hygiene` report are not built. Desktop Chat gives no signal |
+| Usage is recorded in Claude Code only | `crates/wolf-pack/src/usage.rs` | the Codex hook needs the person to trust it and is not built; Desktop Chat gives no signal. The hygiene report says "no signal" or "unknown" for those rather than "unused" |
 | No CI | `.githooks/` | GitHub Actions is off for this repository; the checks run from the git hooks (`task hooks`) |
 
 ## Contributing
