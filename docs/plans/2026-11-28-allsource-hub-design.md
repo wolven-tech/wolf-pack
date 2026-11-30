@@ -143,6 +143,6 @@ Classified by confidence, not size (rock: bet it; sand: shape first; water: spik
 | Router skill shipped in each client's marketplace, calling `pack route` | rock | |
 | Thresholds re-measured on a catalogue of real size | sand | a real source imported and reviewed |
 | Sync to a hosted tenant | rock | a wolven-tech tenant and its key in 1Password |
-| Usage stream and context-hygiene report | shaped: rock except capture hooks (Claude Code sand, Codex water) | the capture spikes in [the shape](2026-11-30-usage-stream-design.md) |
+| Usage stream and context-hygiene report | shaped: rock except the Codex capture hook (sand) | one trusted Codex hook capture, per [the shape](2026-11-30-usage-stream-design.md) |
 | Browse and curate UI | decided: none | |
 | Notion catalogue import | sand | one export to test against |

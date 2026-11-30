@@ -35,8 +35,8 @@ and clients, and use of hub entries by everyone, for the curator.
 
 | Client | Signal | How | Status |
 |---|---|---|---|
-| Claude Code | a `Skill` tool call names the skill (`<plugin>:<skill>`) | a `PostToolUse` hook with matcher `Skill`, shipped in the router plugin | the hook mechanism is used in this repo's own `.claude/settings.json`; the `Skill` call's input shape in hook input is **not checked** |
-| Codex | the agent reads `…/plugins/cache/<hub>/<plugin>/<version>/skills/<skill>/SKILL.md` with a shell command (observed in both `task demo:codex` logs) | a plugin hook on the shell tool, matching that path | Codex 0.154 runs plugin hooks (observed: `hook: PreToolUse` and `PostToolUse` lines in the demo logs, and a plugin `hooks.json` loaded from Codex's plugin cache); what the hook input carries for a shell call is **not checked** |
+| Claude Code | a `Skill` tool call names the skill (`<plugin>:<skill>`) | a `PostToolUse` hook with matcher `Skill`, shipped in the router plugin | **observed** (spike, 2026-11-30): a hook in one plugin fires for another plugin's skill, with `tool_name: "Skill"` and `tool_input.skill: "trail-pack:trail-notes"` |
+| Codex | the agent reads `…/plugins/cache/<hub>/<plugin>/<version>/skills/<skill>/SKILL.md` with a shell command (observed in both `task demo:codex` logs and the spike) | a plugin hook on the shell tool, matching that path | **observed** (spike): a marketplace plugin's hooks run only after the person trusts them; Codex records a `trusted_hash` per hook under `[hooks.state]` in `config.toml`, and an untrusted hook is skipped without a word. What the hook input carries for a shell call is **not checked** |
 | Claude Desktop Chat, claude.ai | none: no hooks, no shell | | no signal; the report says so rather than counting zero |
 | any client, through the router | `pack route` decided `use <entry>` for a request | `pack route` itself appends an event | in our own code; no client support needed |
 
@@ -65,8 +65,11 @@ real catalogue, without storing what anyone asked.
   hooks call it; nothing else does.
 - **Claude Code:** the router plugin ships a `PostToolUse` hook, matcher `Skill`, that calls
   `pack used` only when the skill belongs to a plugin of this hub. Every other skill is ignored.
+  The hook input also carries `tool_input.args` (the person's own words), `cwd`,
+  `transcript_path` and `session_id`; `pack used` reads `tool_input.skill` and nothing else.
 - **Codex:** the same hook on the shell tool, firing only for a read of a `SKILL.md` under this
-  hub's plugin cache. Spike first (water, below).
+  hub's plugin cache. It runs only once the person trusts it, so the router's install step must
+  say so, and the report must treat "no Codex events" as "maybe not trusted", not "unused".
 - **The hook path is a hot path** (`process-ownership`): one spawn per skill load, bounded by a
   short timeout, append-only to a local file, never a network call. The sync is separate.
 - **Opt-in at the hub:** a distribution whose `hub.json` does not ask for usage ships the router
@@ -116,8 +119,8 @@ Decided: the install id. Counts stay honest for "unused for 30 days" (any user c
 |---|---|---|
 | `hub.entry.used` event, fold, `pack used`, local usage store | rock | |
 | Identity: install id | rock | |
-| Claude Code capture hook in the router plugin | sand | a spike reading one real `PostToolUse` input for a `Skill` call |
-| Codex capture hook | water | a spike: does a hook from a Codex marketplace plugin fire, and what does it get for a shell read of `SKILL.md` |
+| Claude Code capture hook in the router plugin | rock | |
+| Codex capture hook | sand | one interactive Codex session where the person trusts the hook, then one captured input for a shell read of `SKILL.md` |
 | `pack usage sync` to Core | rock | |
 | `pack hygiene`, both views | rock after the first slice | |
 | `hub.route.decided` events | rock | |
@@ -127,8 +130,21 @@ Decided: the install id. Counts stay honest for "unused for 30 days" (any user c
 
 Codex 0.154 runs plugin hooks (observed above). `client.rs` says only Claude Code runs hooks, and
 `pack market` keeps hook plugins (`howl-guard`) out of the Codex marketplace on that basis. That
-may now be wrong for Codex. It is its own change: confirm that a hook from a Codex marketplace
-plugin fires, then decide per hook event which clients get the plugin.
+may now be wrong for Codex, with one condition the spike found: a Codex plugin's hooks do nothing
+until the person trusts them. It is its own change: confirm a trusted `howl-guard` blocks in
+Codex, then decide per hook event which clients get the plugin and what the install step tells
+the person.
+
+## Spikes run (2026-11-30)
+
+- **Claude Code:** a project skill and a `--plugin-dir` copy of `trail-pack`, with a
+  `PostToolUse` hook on `Skill` writing its input to a file, first in project settings, then in a
+  separate plugin. Both fired; the skill arrived as `probe-notes` and `trail-pack:trail-notes`.
+- **Codex:** a scratch marketplace with `trail-pack` and a plugin whose `PreToolUse` and
+  `PostToolUse` hooks append their input to a file, installed into the user's Codex and removed
+  afterwards. The agent read `trail-notes/SKILL.md`; neither hook wrote anything. The config
+  showed trust entries for other plugins' hooks and none for the probe. A run with Codex's trust
+  check bypassed was not made, so the shell hook's input remains unchecked.
 
 ## Decisions (2026-11-30)
 
