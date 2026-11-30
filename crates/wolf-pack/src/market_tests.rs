@@ -72,6 +72,21 @@ fn the_router_skill_routes_with_pack_and_lists_every_plugin_to_install() {
 }
 
 #[test]
+fn the_usage_hook_ships_only_when_the_hub_asks_for_it() {
+    let mut hub = hub();
+    hub.usage = false;
+    assert!(!generate(&hub).contains_key("howl-router/hooks/hooks.json"));
+    hub.usage = true;
+    let hooks = json(&generate(&hub)["howl-router/hooks/hooks.json"]);
+    let post = &hooks["hooks"]["PostToolUse"][0];
+    assert_eq!(post["matcher"], "Skill");
+    assert_eq!(
+        post["hooks"][0]["command"],
+        "pack used --hook claude-code --plugins trail-pack,den-pack,howl-guard || true"
+    );
+}
+
+#[test]
 fn a_leftover_file_in_the_router_plugin_fails_the_check_and_write_clears_it() {
     let hub = hub();
     let files = generate(&hub);

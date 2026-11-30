@@ -93,8 +93,9 @@ the file and the link named.
 ## howl-plugins: the distribution
 
 `examples/howl-plugins` is a whole distribution: a marketplace people add to Claude and Codex. Its
-`hub.json` holds only the marketplace's identity (name, title, owner, repository, brand colour).
-Everything else comes from the hub's events in `AllSource`.
+`hub.json` holds only the marketplace's identity (name, title, owner, repository, brand colour)
+and `"usage": true`, which makes the router plugin ship the hook that records each use of a howl
+skill in Claude Code. Everything else comes from the hub's events in `AllSource`.
 
 ### The catalogue: submit, review, define
 
@@ -149,12 +150,13 @@ the history is reviewable; `pack import` loads them into any store, embedded or 
 
 ```console
 $ pack market examples/howl-plugins
-examples/howl-plugins: wrote 11 files
+examples/howl-plugins: wrote 12 files
 ```
 
 | Generated | What it holds |
 |---|---|
 | `howl-router/skills/howl/SKILL.md` | the router skill `pack market` adds to every distribution, named after the hub: name the client and audience, run `pack route`, act on the answer; a table of every plugin, its skills and its install per client, which a client without a shell chooses from by description. `pack market` owns the `howl-router` folder whole: it clears it before writing, and `--check` names any file in it that it did not generate |
+| `howl-router/hooks/hooks.json` | written because `hub.json` asks for usage: a Claude Code `PostToolUse` hook on `Skill` that runs `pack used --hook claude-code --plugins trail-pack,den-pack,howl-guard`. `pack used` keeps the skill name of a howl plugin and nothing else from the hook input, and appends one `hub.entry.used` line to `~/.wolf-pack/usage.jsonl`; `pack usage` reads it back |
 | `.claude-plugin/marketplace.json` | `howl-router` and the three defined plugins; `howl` is the heading Claude shows and the suffix in `den-pack@howl` |
 | `.agents/plugins/marketplace.json` | `howl-router`, `trail-pack` and `den-pack`: Codex runs no hooks, so `howl-guard` is left out; the title Codex shows is "Howl Skills Hub" |
 | `<plugin>/.claude-plugin/plugin.json` | display name, version, description, author, for each plugin |

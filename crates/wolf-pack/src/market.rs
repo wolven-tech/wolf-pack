@@ -83,6 +83,9 @@ pub struct Hub {
     pub plugins: Vec<Plugin>,
     /// Plugin name → the skills its `bundle.json` lists, for plugins built from a source.
     pub bundled: BTreeMap<String, Vec<String>>,
+    /// `"usage": true` in `hub.json`: the router plugin ships the hook that records
+    /// each use of this hub's skills. Off unless the hub asks.
+    pub usage: bool,
 }
 
 impl Hub {
@@ -137,6 +140,7 @@ pub fn load(dist: &Path, plugins: Vec<Plugin>) -> Result<Hub, String> {
         brand_color: at("brand_color")?,
         plugins,
         bundled,
+        usage: json.get("usage").and_then(Value::as_bool).unwrap_or(false),
     })
 }
 
@@ -155,6 +159,9 @@ pub fn generate(hub: &Hub) -> Files {
         format!("{}/skills/{}/SKILL.md", router.name, hub.name),
         router_skill(hub),
     );
+    if hub.usage {
+        files.insert(format!("{}/hooks/hooks.json", router.name), usage_hook(hub));
+    }
 
     files.insert(
         ".claude-plugin/marketplace.json".into(),
@@ -216,6 +223,25 @@ pub fn generate(hub: &Hub) -> Files {
 
     files.insert("INSTALL.md".into(), install_guide(hub, &all, &codex));
     files
+}
+
+/// The Claude Code hook that records each use of one of this hub's plugin skills.
+/// `|| true` keeps a missing `pack` from ever surfacing in a session.
+fn usage_hook(hub: &Hub) -> String {
+    let plugins: Vec<&str> = hub.plugins.iter().map(|p| p.name.as_str()).collect();
+    pretty(&json!({
+        "hooks": { "PostToolUse": [ {
+            "matcher": "Skill",
+            "hooks": [ {
+                "type": "command",
+                "command": format!(
+                    "pack used --hook claude-code --plugins {} || true",
+                    plugins.join(",")
+                ),
+                "timeout": 5,
+            } ],
+        } ] }
+    }))
 }
 
 /// The router's instructions: name the client and audience, run `pack route`, act

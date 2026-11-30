@@ -18,11 +18,17 @@
 //!   pack index                                   embed every accepted entry in Prime
 //!   pack route "<request>" --client <c> --audience <a>   the entry that fits, ask, or none
 //!
+//! Usage (this machine; `$WOLF_PACK_HOME`, default `~/.wolf-pack`):
+//!   pack used <plugin>:<skill> --client <c>     record one use as hub.entry.used
+//!   pack used --hook claude-code --plugins <a,b>   the same, from a `PostToolUse` hook on stdin
+//!   pack usage [--days <n>]                      uses per entry in the last n days (30)
+//!
 //! Without a store:
 //!   pack --version | pack clients | pack install <client> <plugin> <marketplace>
 //!   pack scan <source-dir> [--client <c> --audience <a>]
 //!   pack bundle [--check] <source-dir> <plugin-dir>
 
+use std::io::Read;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -32,7 +38,7 @@ use wolf_pack::market::{Content, Plugin};
 use wolf_pack::prime::Prime;
 use wolf_pack::router::{self, Decision};
 use wolf_pack::store::{EmbeddedStore, HttpStore, Store};
-use wolf_pack::{bundle, events, market, source_git};
+use wolf_pack::{bundle, events, market, source_git, usage};
 
 const USAGE: &str = "usage: pack [--store <dir> | --core <url>] <submit|review|queue|catalogue|plugin define|market|import|export|scan|bundle|clients|install|--version> ... (see pack --help)";
 
@@ -128,6 +134,24 @@ fn run(target: &Target, args: &[&str]) -> Result<String, String> {
         }
         ["bundle", source, plugin] => run_bundle(source, plugin, false),
         ["bundle", "--check", source, plugin] => run_bundle(source, plugin, true),
+        ["used", "--hook", "claude-code", "--plugins", plugins] => {
+            // A hook must never fail the tool call it follows.
+            if let Err(message) = used_from_hook(plugins) {
+                eprintln!("pack used: {message}");
+            }
+            Ok(String::new())
+        }
+        ["used", named, "--client", name] => {
+            let (plugin, skill) = named
+                .split_once(':')
+                .ok_or_else(|| format!("expected <plugin>:<skill>, got {named}"))?;
+            used(plugin, skill, client(name)?)
+        }
+        ["usage"] => usage_table(30),
+        ["usage", "--days", days] => usage_table(
+            days.parse()
+                .map_err(|_| format!("--days takes a number, got {days}"))?,
+        ),
         ["submit", dir, rest @ ..] => with_store(target, |store| submit(store, dir, &who(rest))),
         ["review", name, verdict, rest @ ..] => {
             with_store(target, |store| review(store, name, verdict, &who(rest)))
@@ -354,6 +378,52 @@ fn run_bundle(source: &str, plugin: &str, check: bool) -> Result<String, String>
             problems.join("\n")
         ))
     }
+}
+
+fn used(plugin: &str, skill: &str, client: Client) -> Result<String, String> {
+    let home = usage::home()?;
+    let recorded = usage::record(&usage::Use {
+        plugin: plugin.to_string(),
+        skill: skill.to_string(),
+        client,
+        install: usage::install_id(&home)?,
+        at: usage::now(),
+    });
+    usage::append(&home, &recorded)?;
+    Ok(format!("recorded {plugin}:{skill} in {}", client.name()))
+}
+
+fn used_from_hook(plugins: &str) -> Result<(), String> {
+    let mut input = String::new();
+    std::io::stdin()
+        .read_to_string(&mut input)
+        .map_err(|e| format!("cannot read the hook input: {e}"))?;
+    let json: serde_json::Value =
+        serde_json::from_str(&input).map_err(|e| format!("the hook input is not JSON: {e}"))?;
+    let names: Vec<&str> = plugins.split(',').collect();
+    if let Some((plugin, skill)) = usage::from_claude_hook(&json, &names) {
+        used(&plugin, &skill, Client::ClaudeCode)?;
+    }
+    Ok(())
+}
+
+fn usage_table(days: u64) -> Result<String, String> {
+    let path = usage::home()?.join("usage.jsonl");
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return Ok(format!("no usage recorded in {}", path.display()));
+    };
+    let since = usage::now().saturating_sub(days * 86_400);
+    let mut rows = vec![format!("entry\tlast {days} days\tall\tlast used\tinstalls")];
+    for (name, s) in usage::summarise(&events::import(&text)?, since) {
+        rows.push(format!(
+            "{name}\t{}\t{}\t{}\t{}",
+            s.recent,
+            s.total,
+            usage::date(s.last),
+            s.installs
+        ));
+    }
+    Ok(rows.join("\n"))
 }
 
 /// `--as <who>`, else `$USER`, else "unknown".

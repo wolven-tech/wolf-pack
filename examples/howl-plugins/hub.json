@@ -3,5 +3,6 @@
   "display_name": "Howl Skills Hub",
   "owner": "Howl Pack",
   "repository": "git@example.com:howl-pack/howl-plugins.git",
-  "brand_color": "#2B4C7E"
+  "brand_color": "#2B4C7E",
+  "usage": true
 }

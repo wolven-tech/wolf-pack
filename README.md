@@ -99,6 +99,8 @@ transcript. Both clean up after themselves. Steps, recorded runs and what they d
 | Index | `pack index` | each accepted entry embedded in Prime |
 | Route | `pack route "<request>" --client <c> --audience <a>` | `use <skill>`, `ask <a> or <b>`, or `no fit` |
 | Move history | `pack export` / `pack import` | the events as JSON lines, so a history is reviewable in git and loads into any store |
+| Record use | `"usage": true` in `hub.json`, then the router's hook runs `pack used` | one `hub.entry.used` per load of a hub skill in Claude Code: skill, client, a random install id, time; never the request |
+| Read use | `pack usage [--days <n>]` | per entry: uses in the window, all uses, last used, installs |
 
 `--core http://localhost:3900` points any catalogue command at a running Core instead of the
 embedded store; `--tenant` names the tenant.
@@ -140,7 +142,7 @@ of them wolf-pack covers, is in [hub capabilities](docs/concepts/hub-capabilitie
 | One Prime writer | `pack index` | Prime in `--mode http` is the single writer; two hubs indexing one Prime overwrite each other's entries |
 | No hosted tenant yet | `--core`, `--tenant` | everything runs against a local store or Core; syncing to a hosted tenant is optional and not built |
 | Desktop Chat not run end to end | `task demo`, `task demo:codex` | the demos drive Claude Code and Codex; Desktop Chat has no shell and chooses from the router's table by description, which has not been run |
-| No usage events | | the hub does not yet record which skills are used |
+| Usage is local and Claude Code only | `crates/wolf-pack/src/usage.rs` | each machine keeps its own `usage.jsonl`; the sync to Core, the Codex hook (which needs the person to trust it) and the `pack hygiene` report are not built. Desktop Chat gives no signal |
 | No CI | `.githooks/` | GitHub Actions is off for this repository; the checks run from the git hooks (`task hooks`) |
 
 ## Contributing

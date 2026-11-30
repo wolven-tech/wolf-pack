@@ -77,9 +77,10 @@ real catalogue, without storing what anyone asked.
 
 ### Store and sync
 
-- Each machine appends to its own local store (`~/.wolf-pack/usage/`, embedded, like the
-  catalogue store). Append-only, so two machines never overwrite each other, which was the flaw
-  section 11 names.
+- Each machine appends to its own `~/.wolf-pack/usage.jsonl`, one event per line in the format
+  `pack import` reads. A JSON-lines append, not an embedded store, because the hook runs on every
+  skill load and opening an embedded store replays its whole history. Append-only, so two
+  machines never overwrite each other, which was the flaw section 11 names.
 - **`pack usage sync --core <url> --tenant <id>`** sends the events not yet sent to the hub's
   Core. Run by hand or by a scheduler; never by the hook.
 

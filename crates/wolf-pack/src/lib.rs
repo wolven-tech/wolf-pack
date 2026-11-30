@@ -10,6 +10,7 @@ pub mod prime;
 pub mod router;
 pub mod source_git;
 pub mod store;
+pub mod usage;
 
 #[cfg(test)]
 mod bundle_tests;
@@ -31,3 +32,6 @@ mod router_tests;
 
 #[cfg(test)]
 mod source_git_tests;
+
+#[cfg(test)]
+mod usage_tests;

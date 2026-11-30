@@ -53,9 +53,11 @@ tasks:
       - env -C {{.PROJECT}} claude plugin install howl-router@howl --scope project
       - echo "== 5. session one - find a skill and install it"
       - defer: env -C {{.PROJECT}} claude plugin uninstall trail-pack@howl --scope project
-      - env -C {{.PROJECT}} PATH="{{.BIN}}:$PATH" timeout 280 claude -p "{{.ASK}}" --allowedTools "Bash(pack route:*)" "Bash(git rev-parse:*)" "Bash(claude plugin install:*)" Skill
+      - env -C {{.PROJECT}} PATH="{{.BIN}}:$PATH" WOLF_PACK_HOME={{.DEMO}}/home timeout 280 claude -p "{{.ASK}}" --allowedTools "Bash(pack route:*)" "Bash(git rev-parse:*)" "Bash(claude plugin install:*)" Skill
       - echo "== 6. session two - use it"
-      - env -C {{.PROJECT}} timeout 280 claude -p "{{.USE}}" --allowedTools Read Skill
+      - env -C {{.PROJECT}} PATH="{{.BIN}}:$PATH" WOLF_PACK_HOME={{.DEMO}}/home timeout 280 claude -p "{{.USE}}" --allowedTools Read Skill
+      - echo "== 7. what the router's hook recorded"
+      - env WOLF_PACK_HOME={{.DEMO}}/home {{.BIN}}/pack usage
 
   demo:codex:
     desc: "End to end in Codex: build the hub (demo:hub), add it to Codex, then one codex exec finds and installs trail-pack and a second uses it. Codex has no project scope, so the marketplace goes into the user's Codex and is removed at the end. Needs a local Prime on :3905 and a signed-in codex"
