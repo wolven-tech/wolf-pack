@@ -29,8 +29,11 @@ the ones that choose or ship that code:
 ## Known limitations
 
 - **No authentication on the local services.** The demo talks to a local Prime and an embedded
-  store with no credentials. A hosted Core or Prime needs its API key from a secret store at run
-  time, never from a file in this repository.
+  store with no credentials.
+- **The hosted key lives in a local `.env`.** `ALLSOURCE_API_KEY` sits in the repository root's
+  `.env`, which `.gitignore` excludes; keep it mode 600. `pack` reads it from the environment and
+  sends it as `Authorization: Bearer`; it never takes the key as a flag, so it does not show in a
+  process listing. Prime gets it as `PRIME_API_KEY` from `task prime`.
 - **The router is advisory.** `pack route` picks an entry and the agent follows the router skill.
   Installing a plugin still goes through the client's own install command and its prompts.
 - **No CI.** The checks run from the local git hooks (`docs/guides/repo-rules.md`); a clone

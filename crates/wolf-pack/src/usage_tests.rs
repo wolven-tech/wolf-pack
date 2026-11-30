@@ -4,7 +4,10 @@ use serde_json::json;
 
 use super::client::Client;
 use super::events;
-use super::usage::{Use, append, date, from_claude_hook, install_id, record, summarise};
+use super::usage::{
+    Routed, Use, append, date, from_claude_hook, from_codex_hook, from_hook, install_id, record,
+    route_record, summarise,
+};
 
 fn scratch(name: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("wolf-pack-usage-{name}-{}", std::process::id()));
@@ -35,6 +38,59 @@ fn a_hook_input_yields_only_the_plugin_and_skill_of_this_hub() {
     let mut bash = hook("trail-pack:trail-notes");
     bash["tool_name"] = json!("Bash");
     assert_eq!(from_claude_hook(&bash, &plugins), None);
+}
+
+fn codex(command: &str) -> serde_json::Value {
+    json!({ "tool_name": "Bash", "tool_input": { "command": command }, "cwd": "/home/someone/work" })
+}
+
+#[test]
+fn a_codex_read_of_a_hub_skill_counts_and_nothing_else_does() {
+    let plugins = ["trail-pack", "den-pack"];
+    let read = "/bin/zsh -lc \"sed -n '1,240p' /home/someone/.codex/plugins/cache/howl/trail-pack/0.1.0/skills/trail-notes/SKILL.md\"";
+    assert_eq!(
+        from_codex_hook(&codex(read), "howl", &plugins),
+        Some(("trail-pack".into(), "trail-notes".into()))
+    );
+    assert_eq!(
+        from_hook(&codex(read), "howl", &plugins),
+        Some(("trail-pack".into(), "trail-notes".into(), Client::Codex))
+    );
+    let other_hub = read.replace("/cache/howl/", "/cache/other/");
+    assert_eq!(from_codex_hook(&codex(&other_hub), "howl", &plugins), None);
+    let claude_cache = read.replace("/.codex/", "/.claude/");
+    assert_eq!(
+        from_codex_hook(&codex(&claude_cache), "howl", &plugins),
+        None
+    );
+    let rule = read.replace("skills/trail-notes/SKILL.md", "rules/lint.md");
+    assert_eq!(from_codex_hook(&codex(&rule), "howl", &plugins), None);
+    assert_eq!(
+        from_codex_hook(&codex("git status"), "howl", &plugins),
+        None
+    );
+    assert_eq!(
+        from_hook(&hook("den-pack:den-lint"), "howl", &plugins),
+        Some(("den-pack".into(), "den-lint".into(), Client::ClaudeCode))
+    );
+}
+
+#[test]
+fn a_route_decision_keeps_the_scores_and_never_the_request() {
+    let recorded = route_record(&Routed {
+        client: Client::Codex,
+        audience: "developers".into(),
+        decision: "use",
+        entries: vec![("den-lint".into(), 0.737)],
+        install: "abc".into(),
+        at: 7,
+    });
+    assert_eq!(recorded.event_type, "hub.route.decided");
+    assert_eq!(
+        recorded.payload,
+        json!({ "client": "codex", "audience": "developers", "decision": "use",
+                "entries": [ { "entry": "den-lint", "score": 0.737 } ], "install": "abc", "at": 7 })
+    );
 }
 
 #[test]

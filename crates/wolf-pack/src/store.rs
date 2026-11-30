@@ -115,6 +115,10 @@ pub struct HttpStore {
     /// Core files an event without a tenant under "default", but a query without
     /// one returns nothing, so every call names the tenant.
     tenant: String,
+    /// `Bearer $ALLSOURCE_API_KEY` for the `Authorization` header. Read from the
+    /// environment only, so the key never sits in a flag or a process listing.
+    /// Core takes the tenant from the key, which overrides `tenant` when they differ.
+    auth: Option<String>,
 }
 
 /// Events per history page.
@@ -127,15 +131,23 @@ impl HttpStore {
         HttpStore {
             base: base.trim_end_matches('/').to_string(),
             tenant: tenant.to_string(),
+            auth: std::env::var("ALLSOURCE_API_KEY")
+                .ok()
+                .filter(|k| !k.is_empty())
+                .map(|k| format!("Bearer {k}")),
         }
     }
 
     fn page(&self, offset: usize) -> Result<Value, String> {
-        let text = ureq::get(&format!("{}/api/v1/events/query", self.base))
+        let mut request = ureq::get(&format!("{}/api/v1/events/query", self.base))
             .query("event_type_prefix", PREFIX)
             .query("tenant_id", &self.tenant)
             .query("limit", PAGE.to_string())
-            .query("offset", offset.to_string())
+            .query("offset", offset.to_string());
+        if let Some(auth) = &self.auth {
+            request = request.header("Authorization", auth);
+        }
+        let text = request
             .call()
             .map_err(|e| format!("cannot read the history from {}: {e}", self.base))?
             .body_mut()
@@ -154,8 +166,12 @@ impl Store for HttpStore {
             "tenant_id": self.tenant,
             "payload": event.payload,
         });
-        ureq::post(&format!("{}/api/v1/events", self.base))
-            .header("Content-Type", "application/json")
+        let mut request = ureq::post(&format!("{}/api/v1/events", self.base))
+            .header("Content-Type", "application/json");
+        if let Some(auth) = &self.auth {
+            request = request.header("Authorization", auth);
+        }
+        request
             .send(body.to_string())
             .map_err(|e| format!("cannot append {} to {}: {e}", event.event_type, self.base))?;
         Ok(())

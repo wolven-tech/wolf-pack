@@ -61,7 +61,26 @@ The catalogue needs nothing running: the default store is embedded under `.wolf-
 needs a Prime:
 
 ```bash
-allsource-prime --mode http --data-dir ~/.prime/wolf-pack --port 3905
+task prime   # allsource-prime --mode http on :3905; syncs to the hosted tenant when .env names one
+```
+
+### A hosted tenant
+
+Put the tenant in a `.env` at the repository root (gitignored, mode 600):
+
+```dotenv
+ALLSOURCE_API_KEY=…
+ALLSOURCE_CORE_URL=https://api.all-source.xyz
+ALLSOURCE_TENANT_ID=…
+```
+
+`pack --core <url>` sends the key as `Authorization: Bearer`, read from `ALLSOURCE_API_KEY` in the
+environment and never from a flag. Then:
+
+```bash
+task tenant:seed         # import the example history once (refuses a tenant that already has hub events)
+task tenant:check        # queue, catalogue and market --check, read back from the tenant
+task tenant:sync-usage   # send this machine's uses, then the curator view from the tenant
 ```
 
 ## The end-to-end demo
@@ -143,9 +162,9 @@ of them wolf-pack covers, is in [hub capabilities](docs/concepts/hub-capabilitie
 |---|---|---|
 | Routing thresholds come from another hub | `crates/wolf-pack/src/router.rs` | 0.22 and 0.03 were measured on a 17-entry catalogue; a catalogue of real size needs its own measurement |
 | One Prime writer | `pack index` | Prime in `--mode http` is the single writer; two hubs indexing one Prime overwrite each other's entries |
-| No hosted tenant yet | `--core`, `--tenant` | everything runs against a local store or Core; syncing to a hosted tenant is optional and not built |
+| One hosted tenant, set up by hand | `.env`, `task tenant:*`, `task prime` | the key, Core URL and tenant come from a gitignored `.env`; seeding, read-back, usage sync and Prime sync are tasks, not a deploy |
 | Desktop Chat not run end to end | `task demo`, `task demo:codex` | the demos drive Claude Code and Codex; Desktop Chat has no shell and chooses from the router's table by description, which has not been run |
-| Usage is recorded in Claude Code only | `crates/wolf-pack/src/usage.rs` | the Codex hook needs the person to trust it and is not built; Desktop Chat gives no signal. The hygiene report says "no signal" or "unknown" for those rather than "unused" |
+| Codex usage capture is untested | `crates/wolf-pack/src/usage.rs` | the hook reads a `Bash` read of a hub `SKILL.md`, but Codex runs a marketplace plugin's hooks only once trusted, and neither the desktop app nor the terminal UI recorded trust for them here. Desktop Chat gives no signal. The hygiene report says "no signal" or "unknown" rather than "unused" |
 | No CI | `.githooks/` | GitHub Actions is off for this repository; the checks run from the git hooks (`task hooks`) |
 
 ## Contributing

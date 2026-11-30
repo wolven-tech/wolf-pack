@@ -20,6 +20,8 @@ task hooks   # once per clone: pre-commit runs every check, pre-push refuses mai
 task check   # cargo fmt --check, clippy -D warnings, tests
 task demo        # the hub end to end in Claude Code; needs a local Prime on :3905
 task demo:codex  # the same in Codex; adds and removes a howl marketplace in the user's Codex
+task prime       # local Prime on :3905, synced to the hosted tenant when .env names one
+task tenant:check  # read the hosted tenant back (also tenant:seed, tenant:sync-usage); key in .env only
 task screens:route   # re-record a README screenshot from a real run (also screens:claude,
                      # screens:codex); run after a change the README shows
 ```

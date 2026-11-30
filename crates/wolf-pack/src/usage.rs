@@ -90,6 +90,70 @@ pub fn from_claude_hook(input: &Value, plugins: &[&str]) -> Option<(String, Stri
         .then(|| (plugin.to_string(), skill.to_string()))
 }
 
+/// The `plugin:skill` a Codex `PostToolUse` hook input names, if it is a `Bash` call
+/// whose command reads `…/.codex/plugins/cache/<hub>/<plugin>/<version>/skills/<skill>/SKILL.md`
+/// for one of `plugins`; Codex loads a skill by reading that file. The rest of the
+/// command is ignored.
+#[must_use]
+pub fn from_codex_hook(input: &Value, hub: &str, plugins: &[&str]) -> Option<(String, String)> {
+    if input.get("tool_name").and_then(Value::as_str) != Some("Bash") {
+        return None;
+    }
+    let command = input.get("tool_input")?.get("command")?.as_str()?;
+    let marker = format!("/.codex/plugins/cache/{hub}/");
+    let rest = &command[command.find(&marker)? + marker.len()..];
+    let mut parts = rest.split('/');
+    let (plugin, _version, skills, skill, file) = (
+        parts.next()?,
+        parts.next()?,
+        parts.next()?,
+        parts.next()?,
+        parts.next()?,
+    );
+    (skills == "skills" && file.starts_with("SKILL.md") && plugins.contains(&plugin))
+        .then(|| (plugin.to_string(), skill.to_string()))
+}
+
+/// The plugin, skill and client a hook input from either client names, if any.
+#[must_use]
+pub fn from_hook(input: &Value, hub: &str, plugins: &[&str]) -> Option<(String, String, Client)> {
+    if let Some((plugin, skill)) = from_claude_hook(input, plugins) {
+        return Some((plugin, skill, Client::ClaudeCode));
+    }
+    from_codex_hook(input, hub, plugins).map(|(plugin, skill)| (plugin, skill, Client::Codex))
+}
+
+pub const ROUTED: &str = "hub.route.decided";
+
+/// One `pack route` answer: what was decided and with which scores, never the request.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Routed {
+    pub client: Client,
+    pub audience: String,
+    /// `use`, `ask` or `no-fit`.
+    pub decision: &'static str,
+    /// The entries the decision names, with their cosine scores.
+    pub entries: Vec<(String, f64)>,
+    pub install: String,
+    pub at: u64,
+}
+
+#[must_use]
+pub fn route_record(routed: &Routed) -> Recorded {
+    Recorded {
+        event_type: ROUTED.into(),
+        entity_id: "route".into(),
+        payload: json!({
+            "client": routed.client.name(),
+            "audience": routed.audience,
+            "decision": routed.decision,
+            "entries": routed.entries.iter().map(|(name, score)| json!({ "entry": name, "score": score })).collect::<Vec<_>>(),
+            "install": routed.install,
+            "at": routed.at,
+        }),
+    }
+}
+
 /// Append one event to `<home>/usage.jsonl`.
 pub fn append(home: &Path, recorded: &Recorded) -> Result<(), String> {
     std::fs::create_dir_all(home).map_err(|e| format!("cannot create {}: {e}", home.display()))?;

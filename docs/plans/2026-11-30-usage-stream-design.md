@@ -121,10 +121,10 @@ Decided: the install id. Counts stay honest for "unused for 30 days" (any user c
 | `hub.entry.used` event, fold, `pack used`, local usage store | built | |
 | Identity: install id | built | |
 | Claude Code capture hook in the router plugin | built | |
-| Codex capture hook | sand | one interactive Codex session where the person trusts the hook, then one captured input for a shell read of `SKILL.md` |
+| Codex capture hook | built, untested in Codex: the router's one hook (`Skill\|Bash`, `pack used --hook auto`) parses a `Bash` read of a hub `SKILL.md`; no trusted run (see below) | a Codex hook trust that `codex exec` honours |
 | `pack usage sync` to a store or Core | built: one offset per target in `~/.wolf-pack/usage.synced` | |
 | `pack hygiene`, both views | built; a hub with no recorded use on this machine gets "no signal", never "uninstall" | |
-| `hub.route.decided` events | rock | |
+| `hub.route.decided` events | built: `pack route … --record`, which the router skill runs when the hub opts in | |
 | Desktop Chat usage | not possible today | a client that exposes skill use |
 
 ## Found while shaping
@@ -132,9 +132,20 @@ Decided: the install id. Counts stay honest for "unused for 30 days" (any user c
 Codex 0.154 runs plugin hooks (observed above). `client.rs` says only Claude Code runs hooks, and
 `pack market` keeps hook plugins (`howl-guard`) out of the Codex marketplace on that basis. That
 may now be wrong for Codex, with one condition the spike found: a Codex plugin's hooks do nothing
-until the person trusts them. It is its own change: confirm a trusted `howl-guard` blocks in
-Codex, then decide per hook event which clients get the plugin and what the install step tells
-the person.
+until the person trusts them.
+
+Checked on 2026-11-30 and left as it is: hook plugins stay out of the Codex marketplace. A scratch
+marketplace with `howl-guard`, the router's usage hook and a probe was installed into a real Codex
+twice. The person approved the hooks in the Codex desktop app; `~/.codex/config.toml` gained no
+`[hooks.state]` entry for them and `codex exec` still skipped them. The terminal UI did not offer
+to trust them at all. A plugin whose only job is a hook would install and do nothing, so offering
+it would be worse than leaving it out.
+
+What a trusted hook would receive is known indirectly: the person's own `~/.codex/hooks.json` runs
+`claude-guard bash-hygiene` on matcher `Bash`, which reads `tool_input.command`
+(`tools/claude-guard/src/bash_hygiene.rs:359` in grimoire), and it blocked and quoted a Codex
+shell command in the demo log. So Codex names its shell tool `Bash` and passes the command there,
+which is what `from_codex_hook` parses (inferred, not captured).
 
 ## Spikes run (2026-11-30)
 

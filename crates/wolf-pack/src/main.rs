@@ -16,11 +16,14 @@
 //!
 //! Routing (Prime in `--mode http`; `--prime`, default `http://localhost:3905`):
 //!   pack index                                   embed every accepted entry in Prime
-//!   pack route "<request>" --client <c> --audience <a>   the entry that fits, ask, or none
+//!   pack route "<request>" --client <c> --audience <a> [--record]
+//!        the entry that fits, ask, or none; --record appends hub.route.decided
+//!        (decision and scores, never the request) to this machine's usage
 //!
 //! Usage (this machine; `$WOLF_PACK_HOME`, default `~/.wolf-pack`):
 //!   pack used <plugin>:<skill> --client <c>     record one use as hub.entry.used
-//!   pack used --hook claude-code --plugins <a,b>   the same, from a `PostToolUse` hook on stdin
+//!   pack used --hook auto --hub <hub> --plugins <a,b>   the same, from a Claude Code or
+//!        Codex `PostToolUse` hook on stdin (`--hook claude-code --plugins <a,b>` still works)
 //!   pack usage [--days <n>]                      uses per entry in the last n days (30)
 //!   pack usage sync                              send uses not yet sent to the store or --core
 //!   pack hygiene --hub <name> [--days <n>]       this machine's installed hub plugins against their use
@@ -137,38 +140,31 @@ fn run(target: &Target, args: &[&str]) -> Result<String, String> {
         }
         ["bundle", source, plugin] => run_bundle(source, plugin, false),
         ["bundle", "--check", source, plugin] => run_bundle(source, plugin, true),
-        ["used", "--hook", "claude-code", "--plugins", plugins] => {
-            // A hook must never fail the tool call it follows.
-            if let Err(message) = used_from_hook(plugins) {
-                eprintln!("pack used: {message}");
-            }
-            Ok(String::new())
-        }
-        ["used", named, "--client", name] => {
-            let (plugin, skill) = named
-                .split_once(':')
-                .ok_or_else(|| format!("expected <plugin>:<skill>, got {named}"))?;
-            used(plugin, skill, client(name)?)
-        }
-        ["usage"] => usage_table(30),
-        ["usage", "--days", days] => usage_table(number(days)?),
-        ["usage", "sync"] => with_store(target, |store| usage_sync(store, target)),
-        ["hygiene", "--hub", hub] => hygiene_personal(hub, 30),
-        ["hygiene", "--hub", hub, "--days", days] => hygiene_personal(hub, number(days)?),
-        ["hygiene", "--curator"] => with_store(target, |store| hygiene_curator(store.as_ref(), 30)),
-        ["hygiene", "--curator", "--days", days] => {
-            let days = number(days)?;
-            with_store(target, |store| hygiene_curator(store.as_ref(), days))
-        }
+        ["used" | "usage" | "hygiene", ..] => run_usage(target, args),
         ["submit", dir, rest @ ..] => with_store(target, |store| submit(store, dir, &who(rest))),
         ["review", name, verdict, rest @ ..] => {
             with_store(target, |store| review(store, name, verdict, &who(rest)))
         }
         ["queue"] => with_store(target, |store| queue(store.as_ref())),
         ["index"] => with_store(target, |store| index(store.as_ref())),
-        ["route", request, "--client", name, "--audience", audience] => {
+        [
+            "route",
+            request,
+            "--client",
+            name,
+            "--audience",
+            audience,
+            rest @ ..,
+        ] => {
+            let record = match rest {
+                [] => false,
+                ["--record"] => true,
+                _ => return Err(USAGE.to_string()),
+            };
             let session = (client(name)?, Audience::parse(audience));
-            with_store(target, |store| route(store.as_ref(), request, &session))
+            with_store(target, |store| {
+                route(store.as_ref(), request, &session, record)
+            })
         }
         ["catalogue", rest @ ..] => {
             let filter = session(rest)?;
@@ -210,6 +206,42 @@ fn run(target: &Target, args: &[&str]) -> Result<String, String> {
                 .map_err(|e| format!("cannot write {file}: {e}"))?;
             Ok(format!("exported {} events to {file}", history.len()))
         }),
+        _ => Err(USAGE.to_string()),
+    }
+}
+
+/// `pack used`, `pack usage` and `pack hygiene`.
+fn run_usage(target: &Target, args: &[&str]) -> Result<String, String> {
+    match args {
+        ["used", "--hook", "claude-code", "--plugins", plugins] => {
+            // A hook must never fail the tool call it follows.
+            if let Err(message) = used_from_hook("", plugins) {
+                eprintln!("pack used: {message}");
+            }
+            Ok(String::new())
+        }
+        ["used", "--hook", "auto", "--hub", hub, "--plugins", plugins] => {
+            if let Err(message) = used_from_hook(hub, plugins) {
+                eprintln!("pack used: {message}");
+            }
+            Ok(String::new())
+        }
+        ["used", named, "--client", name] => {
+            let (plugin, skill) = named
+                .split_once(':')
+                .ok_or_else(|| format!("expected <plugin>:<skill>, got {named}"))?;
+            used(plugin, skill, client(name)?)
+        }
+        ["usage"] => usage_table(30),
+        ["usage", "--days", days] => usage_table(number(days)?),
+        ["usage", "sync"] => with_store(target, |store| usage_sync(store, target)),
+        ["hygiene", "--hub", hub] => hygiene_personal(hub, 30),
+        ["hygiene", "--hub", hub, "--days", days] => hygiene_personal(hub, number(days)?),
+        ["hygiene", "--curator"] => with_store(target, |store| hygiene_curator(store.as_ref(), 30)),
+        ["hygiene", "--curator", "--days", days] => {
+            let days = number(days)?;
+            with_store(target, |store| hygiene_curator(store.as_ref(), days))
+        }
         _ => Err(USAGE.to_string()),
     }
 }
@@ -287,24 +319,52 @@ fn index(store: &dyn Store) -> Result<String, String> {
     Ok(format!("indexed {} entries in Prime", catalogue.len()))
 }
 
-fn route(store: &dyn Store, request: &str, session: &(Client, Audience)) -> Result<String, String> {
+fn route(
+    store: &dyn Store,
+    request: &str,
+    session: &(Client, Audience),
+    record: bool,
+) -> Result<String, String> {
     let catalogue = events::catalogue(&store.history()?)?;
     let hits = prime().search(request, 25)?;
-    Ok(
-        match router::decide(&hits, &catalogue, session.0, &session.1) {
-            Decision::Use { entry, score } => format!("use {entry}\t{score:.3}"),
-            Decision::Ask { first, second } => format!(
-                "ask {} ({:.3}) or {} ({:.3})",
-                first.0, first.1, second.0, second.1
-            ),
-            Decision::NoFit {
-                best: Some((closest, cosine)),
-            } => format!(
-                "no fit; closest {closest} at {cosine:.3}, below {}",
-                router::FLOOR
-            ),
-            Decision::NoFit { best: None } => "no fit; nothing offered here".into(),
-        },
+    let decision = router::decide(&hits, &catalogue, session.0, &session.1);
+    if record && let Err(message) = record_route(&decision, session) {
+        eprintln!("pack route: not recorded: {message}");
+    }
+    Ok(match decision {
+        Decision::Use { entry, score } => format!("use {entry}\t{score:.3}"),
+        Decision::Ask { first, second } => format!(
+            "ask {} ({:.3}) or {} ({:.3})",
+            first.0, first.1, second.0, second.1
+        ),
+        Decision::NoFit {
+            best: Some((closest, cosine)),
+        } => format!(
+            "no fit; closest {closest} at {cosine:.3}, below {}",
+            router::FLOOR
+        ),
+        Decision::NoFit { best: None } => "no fit; nothing offered here".into(),
+    })
+}
+
+/// Append the decision as `hub.route.decided`; the request itself is never kept.
+fn record_route(decision: &Decision, session: &(Client, Audience)) -> Result<(), String> {
+    let (label, entries) = match decision {
+        Decision::Use { entry, score } => ("use", vec![(entry.clone(), *score)]),
+        Decision::Ask { first, second } => ("ask", vec![first.clone(), second.clone()]),
+        Decision::NoFit { best } => ("no-fit", best.iter().cloned().collect()),
+    };
+    let home = usage::home()?;
+    usage::append(
+        &home,
+        &usage::route_record(&usage::Routed {
+            client: session.0,
+            audience: session.1.label().to_string(),
+            decision: label,
+            entries,
+            install: usage::install_id(&home)?,
+            at: usage::now(),
+        }),
     )
 }
 
@@ -401,7 +461,8 @@ fn used(plugin: &str, skill: &str, client: Client) -> Result<String, String> {
     Ok(format!("recorded {plugin}:{skill} in {}", client.name()))
 }
 
-fn used_from_hook(plugins: &str) -> Result<(), String> {
+/// Record the use a hook input names. An empty `hub` reads Claude Code input only.
+fn used_from_hook(hub: &str, plugins: &str) -> Result<(), String> {
     let mut input = String::new();
     std::io::stdin()
         .read_to_string(&mut input)
@@ -409,8 +470,13 @@ fn used_from_hook(plugins: &str) -> Result<(), String> {
     let json: serde_json::Value =
         serde_json::from_str(&input).map_err(|e| format!("the hook input is not JSON: {e}"))?;
     let names: Vec<&str> = plugins.split(',').collect();
-    if let Some((plugin, skill)) = usage::from_claude_hook(&json, &names) {
-        used(&plugin, &skill, Client::ClaudeCode)?;
+    let found = if hub.is_empty() {
+        usage::from_claude_hook(&json, &names).map(|(p, s)| (p, s, Client::ClaudeCode))
+    } else {
+        usage::from_hook(&json, hub, &names)
+    };
+    if let Some((plugin, skill, client)) = found {
+        used(&plugin, &skill, client)?;
     }
     Ok(())
 }
@@ -453,7 +519,7 @@ fn usage_sync(store: &mut Box<dyn Store>, target: &Target) -> Result<String, Str
     sent.insert(key, serde_json::json!(uses.len()));
     std::fs::write(&path, serde_json::Value::Object(sent).to_string())
         .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
-    Ok(format!("sent {count} uses, {} in all", uses.len()))
+    Ok(format!("sent {count} events, {} in all", uses.len()))
 }
 
 /// Run a client's plugin list and parse its JSON; `None` when the client is not here.

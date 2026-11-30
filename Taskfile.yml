@@ -140,6 +140,38 @@ tasks:
       - diff -r -x events.jsonl {{.DEMO}}/dist examples/howl-plugins
       - "{{.PACK}} index"
 
+  tenant:seed:
+    desc: "Import the example history into the hosted tenant once. Reads ALLSOURCE_API_KEY, ALLSOURCE_CORE_URL and ALLSOURCE_TENANT_ID from .env (gitignored)"
+    dotenv: [".env"]
+    preconditions:
+      - sh: test -n "$ALLSOURCE_API_KEY" -a -n "$ALLSOURCE_CORE_URL" -a -n "$ALLSOURCE_TENANT_ID"
+        msg: ".env needs ALLSOURCE_API_KEY, ALLSOURCE_CORE_URL and ALLSOURCE_TENANT_ID"
+      - sh: "test -z \"$(target/debug/pack --core $ALLSOURCE_CORE_URL --tenant $ALLSOURCE_TENANT_ID export)\""
+        msg: "the tenant already holds hub events; seeding again would duplicate them"
+    cmds:
+      - target/debug/pack --core $ALLSOURCE_CORE_URL --tenant $ALLSOURCE_TENANT_ID import examples/howl-plugins/events.jsonl
+
+  tenant:check:
+    desc: "Read the hosted tenant back: the review queue, the catalogue, and the example distribution regenerated from its events"
+    dotenv: [".env"]
+    cmds:
+      - target/debug/pack --core $ALLSOURCE_CORE_URL --tenant $ALLSOURCE_TENANT_ID queue
+      - target/debug/pack --core $ALLSOURCE_CORE_URL --tenant $ALLSOURCE_TENANT_ID catalogue
+      - target/debug/pack --core $ALLSOURCE_CORE_URL --tenant $ALLSOURCE_TENANT_ID market --check examples/howl-plugins
+
+  tenant:sync-usage:
+    desc: "Send this machine's recorded uses to the hosted tenant, then show the curator view from it"
+    dotenv: [".env"]
+    cmds:
+      - target/debug/pack --core $ALLSOURCE_CORE_URL --tenant $ALLSOURCE_TENANT_ID usage sync
+      - target/debug/pack --core $ALLSOURCE_CORE_URL --tenant $ALLSOURCE_TENANT_ID hygiene --curator
+
+  prime:
+    desc: "Run the local Prime the router uses (http, :3905). With ALLSOURCE_API_KEY and ALLSOURCE_CORE_URL in .env it also syncs its events to the hosted tenant; the key goes in through the environment, never a flag"
+    dotenv: [".env"]
+    cmds:
+      - PRIME_SYNC_TO="${ALLSOURCE_CORE_URL:-}" PRIME_API_KEY="${ALLSOURCE_API_KEY:-}" allsource-prime --mode http --data-dir ~/.prime/wolf-pack --port 3905 --log-level info
+
   screens:route:
     desc: Re-record docs/images/route.png (catalogue and routing) from a real run
     cmds:

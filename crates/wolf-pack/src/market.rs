@@ -225,17 +225,20 @@ pub fn generate(hub: &Hub) -> Files {
     files
 }
 
-/// The Claude Code hook that records each use of one of this hub's plugin skills.
-/// `|| true` keeps a missing `pack` from ever surfacing in a session.
+/// The hook that records each use of one of this hub's plugin skills: a `Skill` call
+/// in Claude Code, or a `Bash` read of the skill's `SKILL.md` in Codex. One file serves
+/// both clients, so Codex trusts a single hash. `|| true` keeps a missing `pack` from
+/// ever surfacing in a session.
 fn usage_hook(hub: &Hub) -> String {
     let plugins: Vec<&str> = hub.plugins.iter().map(|p| p.name.as_str()).collect();
     pretty(&json!({
         "hooks": { "PostToolUse": [ {
-            "matcher": "Skill",
+            "matcher": "Skill|Bash",
             "hooks": [ {
                 "type": "command",
                 "command": format!(
-                    "pack used --hook claude-code --plugins {} || true",
+                    "pack used --hook auto --hub {} --plugins {} || true",
+                    hub.name,
                     plugins.join(",")
                 ),
                 "timeout": 5,
@@ -268,7 +271,10 @@ fn router_skill(hub: &Hub) -> String {
         "2. Name the audience: `developers` when you can run `git rev-parse --is-inside-work-tree` and it".into(),
         "   prints `true`; a group the person names; otherwise `everyone`.".into(),
         "3. With a shell, run `pack route \"<the request, in the person's words>\" --client <client>".into(),
-        "   --audience <audience>`. Without one (`claude-chat`), or when `pack` or its Prime cannot be".into(),
+        format!(
+            "   --audience <audience>{}`. Without one (`claude-chat`), or when `pack` or its Prime cannot be",
+            if hub.usage { " --record" } else { "" }
+        ),
         "   reached, choose from the table below by description, keeping to plugins for that audience,".into(),
         "   and say the hub's router was not used.".into(),
         "4. Act on the answer:".into(),

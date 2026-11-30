@@ -142,7 +142,7 @@ Classified by confidence, not size (rock: bet it; sand: shape first; water: spik
 | Routing on Prime with client and audience filters (`pack index`, `pack route`) | built | |
 | Router skill shipped in each client's marketplace, calling `pack route` | rock | |
 | Thresholds re-measured on a catalogue of real size | sand | a real source imported and reviewed |
-| Sync to a hosted tenant | rock | a wolven-tech tenant and its key in 1Password |
+| Sync to a hosted tenant | built: Bearer key from `.env`; `task tenant:seed`, `tenant:check`, `tenant:sync-usage`, and `task prime` syncing `prime.*` events | |
 | Usage stream and context-hygiene report | shaped: rock except the Codex capture hook (sand) | one trusted Codex hook capture, per [the shape](2026-11-30-usage-stream-design.md) |
 | Browse and curate UI | decided: none | |
 | Notion catalogue import | sand | one export to test against |
