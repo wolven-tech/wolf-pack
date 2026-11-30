@@ -197,16 +197,17 @@ $ pack route "tighten the clippy lints on my rust workspace" --client codex --au
 use den-lint	0.737
 
 $ pack route "tighten the clippy lints on my rust workspace" --client claude-chat --audience everyone
-no fit; closest trail-notes at 0.013, below 0.22
+no fit; closest trail-notes at 0.013, below 0.33
 
 $ pack route "bake a sourdough loaf" --client codex --audience developers
-no fit; closest trail-notes at 0.063, below 0.22
+no fit; closest trail-notes at 0.063, below 0.33
 
 $ pack route "onboard me, I'm new here" --client codex --audience new-joiners
-no fit; closest trail-notes at 0.203, below 0.22
+no fit; closest trail-notes at 0.203, below 0.33
 ```
 
 `den-lint` is for developers in Claude Code or Codex, so Desktop Chat never sees it. `first-howl`
 has changes asked, so it is not in the catalogue and cannot be routed to. The numbers are cosine
-similarity; the floor (0.22) and the tie gap (0.03) come from the first hub and need re-measuring
-on a catalogue of real size.
+similarity; the floor (0.33) and the tie gap (0.03) were measured on a real 33-entry catalogue
+([report](../docs/reports/2026-11-30-routing-thresholds.md)). `--scores` prints the five best
+offered entries with their cosine instead of a decision.

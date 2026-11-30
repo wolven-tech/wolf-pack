@@ -121,11 +121,24 @@ Decided: the install id. Counts stay honest for "unused for 30 days" (any user c
 | `hub.entry.used` event, fold, `pack used`, local usage store | built | |
 | Identity: install id | built | |
 | Claude Code capture hook in the router plugin | built | |
-| Codex capture hook | built, untested in Codex: the router's one hook (`Skill\|Bash`, `pack used --hook auto`) parses a `Bash` read of a hub `SKILL.md`; no trusted run (see below) | a Codex hook trust that `codex exec` honours |
+| Codex capture | built from session files: `pack usage import-codex` reads `~/.codex/sessions/**/rollout-*.jsonl` for tool calls reading a hub `SKILL.md`, records each with its call id as `ref`, and skips ids already recorded. The hook path is dead: Codex 0.154 lists `plugin_hooks` as removed | |
+| Desktop Chat capture | built: `pack mcp <dist>` serves `route`, `get_skill` and `record_use` over stdio; through Claude Code a session routed, followed the skill and recorded the use as `claude-chat` via `mcp`; Desktop connects it and lists the tools | a Chat that calls the tools unprompted |
 | `pack usage sync` to a store or Core | built: one offset per target in `~/.wolf-pack/usage.synced` | |
 | `pack hygiene`, both views | built; a hub with no recorded use on this machine gets "no signal", never "uninstall" | |
 | `hub.route.decided` events | built: `pack route … --record`, which the router skill runs when the hub opts in | |
 | Desktop Chat usage | not possible today | a client that exposes skill use |
+
+## Codex and Desktop Chat, as built (2026-11-30)
+
+- **Codex has no plugin hooks.** `codex features list` on 0.154 shows `plugin_hooks removed false`.
+  That explains the trust attempts below: no trust would have made a plugin's hook run. Codex
+  does keep every tool call in its session files, so `pack usage import-codex` reads those
+  instead, after the fact and with no trust step. In `task demo:codex` it read 13 sessions and
+  found the one read of `trail-notes/SKILL.md`.
+- **Desktop Chat gets an MCP server.** It has no hooks and no shell but does run local MCP
+  servers. `pack mcp <dist>` answers `route` (naming the plugin), returns the bundled skill from
+  `get_skill` so the person need not install it, and records `record_use` as `claude-chat` via
+  `mcp`. The router skill tells a shell-less client to use these tools when they are connected.
 
 ## Found while shaping
 

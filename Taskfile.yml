@@ -75,7 +75,7 @@ tasks:
       CODEX_HOME_DIR:
         sh: echo "${CODEX_HOME:-$HOME/.codex}"
       MODEL: '{{.MODEL | default "gpt-5.6-sol"}}'
-      EXEC: codex exec -m {{.MODEL}} --ephemeral --skip-git-repo-check -C {{.DEMO}}/project -c sandbox_workspace_write.network_access=true
+      EXEC: codex exec -m {{.MODEL}} --skip-git-repo-check -C {{.DEMO}}/project -c sandbox_workspace_write.network_access=true
       ASK: "Is there a Howl Skills Hub skill for writing up the meeting we just had? If one fits, you have my yes to install it."
       USE: "Write up the meeting in standup.txt. Reply with the write-up and do not edit any file. Name the skill you used."
     preconditions:
@@ -95,13 +95,16 @@ tasks:
       - echo "added marketplace howl and plugin howl-router@howl"
       - echo "== 5. session one - find a skill and install it"
       - defer: codex plugin remove trail-pack@howl
-      - PATH="{{.BIN}}:$PATH" timeout 280 {{.EXEC}} --sandbox workspace-write --add-dir {{.CODEX_HOME_DIR}} -o {{.DEMO}}/ask.md "{{.ASK}}" 2>{{.DEMO}}/ask.log >/dev/null
+      - PATH="{{.BIN}}:$PATH" WOLF_PACK_HOME={{.DEMO}}/home timeout 280 {{.EXEC}} --ephemeral --sandbox workspace-write --add-dir {{.CODEX_HOME_DIR}} -o {{.DEMO}}/ask.md "{{.ASK}}" 2>{{.DEMO}}/ask.log >/dev/null
       - cat {{.DEMO}}/ask.md
       - echo
-      - echo "== 6. session two - use it"
+      - echo "== 6. session two - use it (kept in Codex's sessions, so the use can be imported)"
       - timeout 280 {{.EXEC}} --sandbox read-only -o {{.DEMO}}/use.md "{{.USE}}" 2>{{.DEMO}}/use.log >/dev/null
       - cat {{.DEMO}}/use.md
       - echo
+      - echo "== 7. import the use from Codex's session files"
+      - env WOLF_PACK_HOME={{.DEMO}}/home {{.BIN}}/pack usage import-codex --hub howl --plugins trail-pack,den-pack,howl-guard
+      - env WOLF_PACK_HOME={{.DEMO}}/home {{.BIN}}/pack usage
 
   demo:hub:
     desc: "The hub both demos use, built from nothing in DEMO: submit, review, define, bundle, market (diffed against examples/howl-plugins), index"

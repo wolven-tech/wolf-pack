@@ -7,6 +7,7 @@ pub mod client;
 pub mod events;
 pub mod hygiene;
 pub mod market;
+pub mod mcp;
 pub mod prime;
 pub mod router;
 pub mod source_git;
@@ -30,6 +31,9 @@ mod hygiene_tests;
 
 #[cfg(test)]
 mod market_tests;
+
+#[cfg(test)]
+mod mcp_tests;
 
 #[cfg(test)]
 mod router_tests;

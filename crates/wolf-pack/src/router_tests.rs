@@ -60,7 +60,7 @@ fn a_clear_best_above_the_floor_is_used() {
 #[test]
 fn two_entries_within_the_gap_are_put_to_the_user() {
     let decision = decide(
-        &hits(&[("notes", 0.31), ("review", 0.29)]),
+        &hits(&[("notes", 0.41), ("review", 0.39)]),
         &catalogue(),
         Client::Codex,
         &Audience::Everyone,
@@ -68,8 +68,8 @@ fn two_entries_within_the_gap_are_put_to_the_user() {
     assert_eq!(
         decision,
         Decision::Ask {
-            first: ("notes".into(), 0.31),
-            second: ("review".into(), 0.29)
+            first: ("notes".into(), 0.41),
+            second: ("review".into(), 0.39)
         }
     );
 }

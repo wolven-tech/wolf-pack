@@ -2,13 +2,14 @@
 //!
 //! Only entries the catalogue offers this client and audience compete, ranked on
 //! the raw cosine (a blended score lifts unrelated entries). Below the floor no
-//! entry fits; within the gap of the runner-up the user chooses. The first hub
-//! measured 0.22 and 0.03 on 17 entries; re-measure both as a catalogue grows.
+//! entry fits; within the gap of the runner-up the user chooses. Measured on a real
+//! 33-entry catalogue: `docs/reports/2026-11-30-routing-thresholds.md`. Re-measure
+//! with `pack route --scores` as a catalogue grows.
 
 use crate::catalogue::{Audience, Entry};
 use crate::client::Client;
 
-pub const FLOOR: f64 = 0.22;
+pub const FLOOR: f64 = 0.33;
 pub const GAP: f64 = 0.03;
 
 /// The text Prime embeds for an entry: what it is called, what it does, its tags.
@@ -42,15 +43,15 @@ pub enum Decision {
     NoFit { best: Option<(String, f64)> },
 }
 
-/// Decide from Prime's `(vector id, cosine)` hits, keeping only entries in
-/// `catalogue` that are offered to `client` and `audience`.
+/// The entries in `catalogue` offered to `client` and `audience`, best cosine first,
+/// from Prime's `(vector id, cosine)` hits.
 #[must_use]
-pub fn decide(
+pub fn ranked(
     hits: &[(String, f64)],
     catalogue: &[Entry],
     client: Client,
     audience: &Audience,
-) -> Decision {
+) -> Vec<(String, f64)> {
     let mut ranked: Vec<(String, f64)> = hits
         .iter()
         .filter_map(|(id, score)| {
@@ -62,8 +63,19 @@ pub fn decide(
         })
         .collect();
     ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
+    ranked
+}
 
-    match ranked.as_slice() {
+/// Decide from Prime's `(vector id, cosine)` hits, keeping only entries in
+/// `catalogue` that are offered to `client` and `audience`.
+#[must_use]
+pub fn decide(
+    hits: &[(String, f64)],
+    catalogue: &[Entry],
+    client: Client,
+    audience: &Audience,
+) -> Decision {
+    match ranked(hits, catalogue, client, audience).as_slice() {
         [] => Decision::NoFit { best: None },
         [best, ..] if best.1 < FLOOR => Decision::NoFit {
             best: Some(best.clone()),

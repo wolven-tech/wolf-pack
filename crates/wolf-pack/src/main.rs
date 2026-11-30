@@ -16,7 +16,7 @@
 //!
 //! Routing (Prime in `--mode http`; `--prime`, default `http://localhost:3905`):
 //!   pack index                                   embed every accepted entry in Prime
-//!   pack route "<request>" --client <c> --audience <a> [--record]
+//!   pack route "<request>" --client <c> --audience <a> [--record | --scores]
 //!        the entry that fits, ask, or none; --record appends hub.route.decided
 //!        (decision and scores, never the request) to this machine's usage
 //!
@@ -26,8 +26,16 @@
 //!        Codex `PostToolUse` hook on stdin (`--hook claude-code --plugins <a,b>` still works)
 //!   pack usage [--days <n>]                      uses per entry in the last n days (30)
 //!   pack usage sync                              send uses not yet sent to the store or --core
+//!   pack usage import-codex --hub <hub> --plugins <a,b> [--sessions <dir>]
+//!        record the reads of the hub's SKILL.md files in Codex's session files
+//!        (`$CODEX_HOME/sessions`, default `~/.codex/sessions`); Codex runs no plugin hooks
 //!   pack hygiene --hub <name> [--days <n>]       this machine's installed hub plugins against their use
 //!   pack hygiene --curator [--days <n>]          every catalogue entry against the uses in the store
+//!
+//! For clients with no shell (Claude Desktop Chat):
+//!   pack mcp <dist-dir>                          an MCP server on stdio for that distribution:
+//!        `route` (recorded as claude-chat), `get_skill` (the bundled SKILL.md) and
+//!        `record_use`; give it an absolute --store and dist-dir
 //!
 //! Without a store:
 //!   pack --version | pack clients | pack install <client> <plugin> <marketplace>
@@ -141,6 +149,7 @@ fn run(target: &Target, args: &[&str]) -> Result<String, String> {
         ["bundle", source, plugin] => run_bundle(source, plugin, false),
         ["bundle", "--check", source, plugin] => run_bundle(source, plugin, true),
         ["used" | "usage" | "hygiene", ..] => run_usage(target, args),
+        ["mcp", dist] => serve_mcp(target, dist),
         ["submit", dir, rest @ ..] => with_store(target, |store| submit(store, dir, &who(rest))),
         ["review", name, verdict, rest @ ..] => {
             with_store(target, |store| review(store, name, verdict, &who(rest)))
@@ -156,12 +165,17 @@ fn run(target: &Target, args: &[&str]) -> Result<String, String> {
             audience,
             rest @ ..,
         ] => {
+            let session = (client(name)?, Audience::parse(audience));
+            if rest == ["--scores"] {
+                return with_store(target, |store| {
+                    route_scores(store.as_ref(), request, &session)
+                });
+            }
             let record = match rest {
                 [] => false,
                 ["--record"] => true,
                 _ => return Err(USAGE.to_string()),
             };
-            let session = (client(name)?, Audience::parse(audience));
             with_store(target, |store| {
                 route(store.as_ref(), request, &session, record)
             })
@@ -210,6 +224,94 @@ fn run(target: &Target, args: &[&str]) -> Result<String, String> {
     }
 }
 
+/// The MCP tools for a client with no shell, recorded as `claude-chat`: routing over
+/// the store's catalogue, and the skills a distribution's plugins bundle.
+struct ChatTools<'a> {
+    target: &'a Target,
+    dist: &'a Path,
+    hub: market::Hub,
+}
+
+impl ChatTools<'_> {
+    /// The plugin that bundles `skill`.
+    fn plugin_of(&self, skill: &str) -> Option<&str> {
+        self.hub
+            .bundled
+            .iter()
+            .find(|(_, skills)| skills.iter().any(|s| s == skill))
+            .map(|(plugin, _)| plugin.as_str())
+    }
+}
+
+impl wolf_pack::mcp::Tools for ChatTools<'_> {
+    fn route(&self, request: &str, audience: &str) -> Result<String, String> {
+        let session = (Client::ClaudeChat, Audience::parse(audience));
+        let answer = with_store(self.target, |store| {
+            route(store.as_ref(), request, &session, true)
+        })?;
+        let named = answer
+            .strip_prefix("use ")
+            .and_then(|rest| rest.split('\t').next());
+        Ok(
+            match named.and_then(|skill| Some((skill, self.plugin_of(skill)?))) {
+                Some((skill, plugin)) => format!(
+                    "{answer}\nplugin: {plugin}; call get_skill with \"{skill}\" for its instructions"
+                ),
+                None => answer,
+            },
+        )
+    }
+
+    fn get_skill(&self, skill: &str) -> Result<String, String> {
+        let plugin = self
+            .plugin_of(skill)
+            .ok_or_else(|| format!("{skill} is not a skill of this hub's plugins"))?;
+        let path = self
+            .dist
+            .join(plugin)
+            .join("skills")
+            .join(skill)
+            .join("SKILL.md");
+        std::fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))
+    }
+
+    fn record_use(&self, skill: &str) -> Result<String, String> {
+        let plugin = self
+            .plugin_of(skill)
+            .ok_or_else(|| format!("{skill} is not a skill of this hub's plugins"))?;
+        used(plugin, skill, Client::ClaudeChat, "mcp")
+    }
+}
+
+/// Serve the MCP router for the distribution in `dist` on stdin and stdout until
+/// stdin closes.
+fn serve_mcp(target: &Target, dist: &str) -> Result<String, String> {
+    use std::io::{BufRead, Write};
+    let dist = Path::new(dist);
+    let store = open(target)?;
+    let hub = market::load(dist, events::plugins(&store.history()?)?);
+    store.close()?;
+    let tools = ChatTools {
+        target,
+        dist,
+        hub: hub?,
+    };
+    let hub = tools.hub.name.clone();
+    let mut out = std::io::stdout().lock();
+    for line in std::io::stdin().lock().lines() {
+        let line = line.map_err(|e| format!("cannot read stdin: {e}"))?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        if let Some(reply) = wolf_pack::mcp::handle(&line, &hub, &tools) {
+            writeln!(out, "{reply}")
+                .and_then(|()| out.flush())
+                .map_err(|e| format!("cannot write stdout: {e}"))?;
+        }
+    }
+    Ok(String::new())
+}
+
 /// `pack used`, `pack usage` and `pack hygiene`.
 fn run_usage(target: &Target, args: &[&str]) -> Result<String, String> {
     match args {
@@ -230,7 +332,23 @@ fn run_usage(target: &Target, args: &[&str]) -> Result<String, String> {
             let (plugin, skill) = named
                 .split_once(':')
                 .ok_or_else(|| format!("expected <plugin>:<skill>, got {named}"))?;
-            used(plugin, skill, client(name)?)
+            used(plugin, skill, client(name)?, "manual")
+        }
+        [
+            "usage",
+            "import-codex",
+            "--hub",
+            hub,
+            "--plugins",
+            plugins,
+            rest @ ..,
+        ] => {
+            let sessions = match rest {
+                [] => codex_sessions_dir()?,
+                ["--sessions", dir] => std::path::PathBuf::from(dir),
+                _ => return Err(USAGE.to_string()),
+            };
+            import_codex(&sessions, hub, plugins)
         }
         ["usage"] => usage_table(30),
         ["usage", "--days", days] => usage_table(number(days)?),
@@ -347,6 +465,22 @@ fn route(
     })
 }
 
+/// The five best offered entries and their cosine, for checking why `route` decided.
+fn route_scores(
+    store: &dyn Store,
+    request: &str,
+    session: &(Client, Audience),
+) -> Result<String, String> {
+    let catalogue = events::catalogue(&store.history()?)?;
+    let hits = prime().search(request, 25)?;
+    Ok(router::ranked(&hits, &catalogue, session.0, &session.1)
+        .iter()
+        .take(5)
+        .map(|(entry, score)| format!("{entry}\t{score:.3}"))
+        .collect::<Vec<_>>()
+        .join("\n"))
+}
+
 /// Append the decision as `hub.route.decided`; the request itself is never kept.
 fn record_route(decision: &Decision, session: &(Client, Audience)) -> Result<(), String> {
     let (label, entries) = match decision {
@@ -448,7 +582,7 @@ fn run_bundle(source: &str, plugin: &str, check: bool) -> Result<String, String>
     }
 }
 
-fn used(plugin: &str, skill: &str, client: Client) -> Result<String, String> {
+fn used(plugin: &str, skill: &str, client: Client, via: &'static str) -> Result<String, String> {
     let home = usage::home()?;
     let recorded = usage::record(&usage::Use {
         plugin: plugin.to_string(),
@@ -456,6 +590,7 @@ fn used(plugin: &str, skill: &str, client: Client) -> Result<String, String> {
         client,
         install: usage::install_id(&home)?,
         at: usage::now(),
+        via,
     });
     usage::append(&home, &recorded)?;
     Ok(format!("recorded {plugin}:{skill} in {}", client.name()))
@@ -476,9 +611,61 @@ fn used_from_hook(hub: &str, plugins: &str) -> Result<(), String> {
         usage::from_hook(&json, hub, &names)
     };
     if let Some((plugin, skill, client)) = found {
-        used(&plugin, &skill, client)?;
+        used(&plugin, &skill, client, "hook")?;
     }
     Ok(())
+}
+
+/// `$CODEX_HOME/sessions`, else `~/.codex/sessions`.
+fn codex_sessions_dir() -> Result<std::path::PathBuf, String> {
+    let home = std::env::var("CODEX_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|_| {
+            std::env::var("HOME")
+                .map(|h| Path::new(&h).join(".codex"))
+                .map_err(|_| "neither CODEX_HOME nor HOME is set".to_string())
+        })?;
+    Ok(home.join("sessions"))
+}
+
+/// Record each read of this hub's `SKILL.md` files found in Codex's session files,
+/// skipping tool calls an earlier import already recorded.
+fn import_codex(sessions: &Path, hub: &str, plugins: &str) -> Result<String, String> {
+    let names: Vec<&str> = plugins.split(',').collect();
+    let home = usage::home()?;
+    let install = usage::install_id(&home)?;
+    let mut known: Vec<String> = local_uses()?
+        .iter()
+        .filter_map(|r| r.payload.get("ref").and_then(serde_json::Value::as_str))
+        .map(str::to_string)
+        .collect();
+    let (mut files, mut added) = (0, 0);
+    for path in bundle::walk(sessions)? {
+        let rollout = path
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with("rollout-"));
+        let jsonl = path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("jsonl"));
+        if !(rollout && jsonl) {
+            continue;
+        }
+        files += 1;
+        let text = std::fs::read_to_string(sessions.join(&path))
+            .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        for read in usage::codex_session_reads(&text, hub, &names) {
+            if read.call.is_empty() || known.contains(&read.call) {
+                continue;
+            }
+            usage::append(&home, &usage::record_session(&read, &install))?;
+            known.push(read.call);
+            added += 1;
+        }
+    }
+    Ok(format!(
+        "read {files} Codex sessions in {}: {added} new uses",
+        sessions.display()
+    ))
 }
 
 fn number(text: &str) -> Result<u64, String> {
@@ -585,7 +772,7 @@ fn hygiene_curator(store: &dyn Store, days: u64) -> Result<String, String> {
     let history = store.history()?;
     let since = usage::now().saturating_sub(days * 86_400);
     Ok(format!(
-        "# Catalogue entries against recorded use\n\nUses are the `hub.entry.used` events in this store; run `pack usage sync` on each machine first. Codex and Desktop Chat use is not recorded.\n\n{}",
+        "# Catalogue entries against recorded use\n\nUses are the `hub.entry.used` events in this store; run `pack usage import-codex` and `pack usage sync` on each machine first. Desktop Chat use is not recorded.\n\n{}",
         hygiene::curator(&events::catalogue(&history)?, &history, since, days)
     ))
 }

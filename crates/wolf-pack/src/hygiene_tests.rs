@@ -17,6 +17,7 @@ fn used(plugin: &str, skill: &str, client: Client, install: &str, at: u64) -> Re
         client,
         install: install.into(),
         at,
+        via: "hook",
     })
 }
 
@@ -97,6 +98,19 @@ fn the_personal_view_keeps_what_was_used_and_names_the_uninstall_for_the_rest() 
         "| `den-pack` | claude-code | 0 | 1970-01-11 | uninstall | `claude plugin uninstall den-pack@howl` |"
     ));
     assert!(report.contains("| `den-pack` | codex | 0 | never | no signal |"));
+
+    let mut with_codex = history.to_vec();
+    with_codex.push(used(
+        "trail-pack",
+        "trail-notes",
+        Client::Codex,
+        "a",
+        100 * DAY,
+    ));
+    let report = personal(&installed, &with_codex, "howl", 90 * DAY, 30);
+    assert!(report.contains(
+        "| `den-pack` | codex | 0 | never | uninstall | `codex plugin remove den-pack@howl` |"
+    ));
 
     let silent = personal(&installed, &[], "howl", 90 * DAY, 30);
     assert!(!silent.contains("uninstall"));

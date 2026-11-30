@@ -36,7 +36,7 @@ that fits, for that client and that person, and installs it.
 |---|---|
 | **Catalogue as events** | Submissions, verdicts and plugin definitions are AllSource events: an embedded store, or a running Core over HTTP. The catalogue, the review queue and the plugin list are folds over the history |
 | **Review gate** | Only accepted entries reach the router or a marketplace. A resubmitted source adds nothing new |
-| **Routing** | `pack index` embeds each accepted entry in AllSource Prime; `pack route` ranks a request by cosine, uses the best above 0.22, asks when two are within 0.03, and says so when nothing fits |
+| **Routing** | `pack index` embeds each accepted entry in AllSource Prime; `pack route` ranks a request by cosine, uses the best above 0.33, asks when two are within 0.03, and says so when nothing fits |
 | **Client awareness** | Hooks and output styles run only in Claude Code, so Codex and Desktop Chat are never offered them; each client gets its own install command |
 | **Audience scoping** | An entry is for everyone, for developers, or for a named group, and is offered only to them |
 | **Generated marketplaces** | One `pack market` writes the Claude and Codex marketplaces, both manifests per plugin, the install guide and the router plugin; `--check` fails on drift |
@@ -123,6 +123,9 @@ transcript. Both clean up after themselves. Steps, recorded runs and what they d
 | Share use | `pack usage sync` (with `--store` or `--core`) | this machine's uses not yet sent, appended to the hub's store |
 | Hygiene, personal | `pack hygiene --hub <name>` | each installed plugin of that hub in Claude Code and Codex against this machine's use: keep, or the exact uninstall; "no signal" where nothing can be judged |
 | Hygiene, curator | `pack hygiene --curator` | each catalogue entry against the uses in the store: keep, deprecate candidate, or unknown when Desktop Chat can use it |
+| Codex use | `pack usage import-codex --hub <hub> --plugins <a,b>` | reads Codex's session files for reads of the hub's `SKILL.md` files; Codex runs no plugin hooks |
+| Desktop Chat | `pack --store <abs> mcp <dist>` | an MCP server for a client with no shell: `route`, `get_skill` (the bundled skill) and `record_use` |
+| Why a route | `pack route … --scores` | the five best offered entries with their cosine |
 
 `--core http://localhost:3900` points any catalogue command at a running Core instead of the
 embedded store; `--tenant` names the tenant.
@@ -160,11 +163,11 @@ of them wolf-pack covers, is in [hub capabilities](docs/concepts/hub-capabilitie
 
 | Gap | Where | Why |
 |---|---|---|
-| Routing thresholds come from another hub | `crates/wolf-pack/src/router.rs` | 0.22 and 0.03 were measured on a 17-entry catalogue; a catalogue of real size needs its own measurement |
+| Routing thresholds rest on 33 requests | `crates/wolf-pack/src/router.rs` | floor 0.33 and gap 0.03 were measured on one real 33-entry catalogue ([report](docs/reports/2026-11-30-routing-thresholds.md)); re-measure from recorded route decisions as they accumulate |
 | One Prime writer | `pack index` | Prime in `--mode http` is the single writer; two hubs indexing one Prime overwrite each other's entries |
 | One hosted tenant, set up by hand | `.env`, `task tenant:*`, `task prime` | the key, Core URL and tenant come from a gitignored `.env`; seeding, read-back, usage sync and Prime sync are tasks, not a deploy |
-| Desktop Chat not run end to end | `task demo`, `task demo:codex` | the demos drive Claude Code and Codex; Desktop Chat has no shell and chooses from the router's table by description, which has not been run |
-| Codex usage capture is untested | `crates/wolf-pack/src/usage.rs` | the hook reads a `Bash` read of a hub `SKILL.md`, but Codex runs a marketplace plugin's hooks only once trusted, and neither the desktop app nor the terminal UI recorded trust for them here. Desktop Chat gives no signal. The hygiene report says "no signal" or "unknown" rather than "unused" |
+| Desktop Chat calls the MCP tools only when asked | `pack mcp` | Desktop connects the server and lists its tools; in the one Chat test the model did not call them unprompted. Through Claude Code the same server routed, served the skill and recorded the use |
+| Codex use is counted after the fact | `pack usage import-codex` | Codex 0.154 has removed plugin hooks (`codex features list`: `plugin_hooks removed`), so its uses come from its session files when the import runs, not as they happen |
 | No CI | `.githooks/` | GitHub Actions is off for this repository; the checks run from the git hooks (`task hooks`) |
 
 ## Contributing

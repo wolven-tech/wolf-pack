@@ -52,7 +52,8 @@ marketplace and the installs in the user's plugin files, so the cleanup matters.
 |---|---|---|
 | 5. Add the hub | `codex plugin marketplace add $DEMO/dist`, `codex plugin add howl-router@howl` | the router in the user's Codex; Codex has no project scope |
 | 6. Session one | `codex exec "Is there a Howl Skills Hub skill for writing up the meeting we just had? …"` | the agent reads `howl-router/skills/howl/SKILL.md`, runs `pack route … --client codex --audience developers`, and runs `codex plugin add trail-pack@howl` |
-| 7. Session two | `codex exec --sandbox read-only "Write up the meeting in standup.txt. …"` | the agent reads `trail-pack/…/skills/trail-notes/SKILL.md` and writes up the transcript |
+| 7. Session two | `codex exec --sandbox read-only "Write up the meeting in standup.txt. …"` (not ephemeral, so Codex keeps the session) | the agent reads `trail-pack/…/skills/trail-notes/SKILL.md` and writes up the transcript |
+| 8. Import the use | `pack usage import-codex --hub howl --plugins …`, then `pack usage` | the read found in Codex's session files: `trail-notes 1 1 <today> 1` |
 
 Each session's full log is kept in `$DEMO/ask.log` and `$DEMO/use.log`; the task prints only the
 agent's last message, and keeps Codex's own add output (which names the user's home folder) out

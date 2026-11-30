@@ -232,7 +232,7 @@ fn markdown_links(file: &Path, bytes: &[u8]) -> Vec<String> {
 }
 
 /// Every file under `dir`, relative to it, sorted.
-pub(crate) fn walk(dir: &Path) -> Result<Vec<PathBuf>, String> {
+pub fn walk(dir: &Path) -> Result<Vec<PathBuf>, String> {
     let mut found = Vec::new();
     let mut pending = vec![dir.to_path_buf()];
     while let Some(current) = pending.pop() {

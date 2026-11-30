@@ -87,11 +87,14 @@ pub fn personal(
     days: u64,
 ) -> String {
     let uses = per_plugin(history, since);
-    // With no recorded use of any of the hub's plugins, the hub may not record usage at
-    // all, and zero uses would say nothing.
-    let recording = installed
-        .iter()
-        .any(|i| uses.keys().any(|(plugin, _)| plugin == &i.plugin));
+    // With no recorded use of any of the hub's plugins in a client, that client may not
+    // record usage at all (no hook, no imported sessions), and zero uses would say nothing.
+    let recording = |client: Client| {
+        installed.iter().any(|i| {
+            uses.keys()
+                .any(|(plugin, c)| plugin == &i.plugin && c == client.name())
+        })
+    };
     let mut rows = vec![
         format!("| Plugin | Client | Uses in {days} days | Last used | Verdict | Change |"),
         "|---|---|---:|---|---|---|".to_string(),
@@ -110,19 +113,25 @@ pub fn personal(
             usage::date(last)
         };
         let id = format!("{}@{hub}", item.plugin);
+        let uninstall = match item.client {
+            Client::Codex => format!("`codex plugin remove {id}`"),
+            _ => format!("`claude plugin uninstall {id}`"),
+        };
         let (verdict, change) = match (item.client, recent) {
             (_, n) if n > 0 => ("keep", "none".to_string()),
-            (Client::Codex, _) => (
+            (Client::Codex, _) if !recording(Client::Codex) => (
                 "no signal",
-                "Codex use is not recorded yet; nothing to judge".into(),
+                format!(
+                    "no Codex use of this hub is recorded here; run `pack usage import-codex --hub {hub} --plugins …` first"
+                ),
             ),
-            _ if !recording => (
+            (client, _) if !recording(client) => (
                 "no signal",
                 "no use of this hub's plugins is recorded here; the hub may not record usage"
                     .into(),
             ),
-            (_, _) if !item.enabled => ("disabled", format!("`claude plugin uninstall {id}`")),
-            _ => ("uninstall", format!("`claude plugin uninstall {id}`")),
+            _ if !item.enabled => ("disabled", uninstall),
+            _ => ("uninstall", uninstall),
         };
         rows.push(format!(
             "| `{}` | {} | {recent} | {last} | {verdict} | {change} |",

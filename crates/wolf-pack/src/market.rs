@@ -86,6 +86,10 @@ pub struct Hub {
     /// `"usage": true` in `hub.json`: the router plugin ships the hook that records
     /// each use of this hub's skills. Off unless the hub asks.
     pub usage: bool,
+    /// Where the router's `pack` reads the catalogue, from `hub.json`'s `"store"` (a
+    /// path) or `"core"` and `"tenant"`; empty means the default store in the folder
+    /// the agent runs in.
+    pub catalogue: Vec<String>,
 }
 
 impl Hub {
@@ -141,7 +145,22 @@ pub fn load(dist: &Path, plugins: Vec<Plugin>) -> Result<Hub, String> {
         plugins,
         bundled,
         usage: json.get("usage").and_then(Value::as_bool).unwrap_or(false),
+        catalogue: catalogue_flags(&json),
     })
+}
+
+/// The `pack` flags naming where the catalogue lives, from `hub.json`.
+fn catalogue_flags(json: &Value) -> Vec<String> {
+    let text = |key: &str| json.get(key).and_then(Value::as_str).map(str::to_string);
+    match (text("store"), text("core"), text("tenant")) {
+        (Some(store), _, _) => vec!["--store".into(), store],
+        (None, Some(core), tenant) => {
+            let mut flags = vec!["--core".into(), core];
+            flags.extend(tenant.into_iter().flat_map(|t| ["--tenant".to_string(), t]));
+            flags
+        }
+        _ => Vec::new(),
+    }
 }
 
 /// Every generated file for `hub`.
@@ -231,19 +250,20 @@ pub fn generate(hub: &Hub) -> Files {
 /// ever surfacing in a session.
 fn usage_hook(hub: &Hub) -> String {
     let plugins: Vec<&str> = hub.plugins.iter().map(|p| p.name.as_str()).collect();
+    let run = json!([ {
+        "type": "command",
+        "command": format!(
+            "pack used --hook auto --hub {} --plugins {} || true",
+            hub.name,
+            plugins.join(",")
+        ),
+        "timeout": 5,
+    } ]);
     pretty(&json!({
-        "hooks": { "PostToolUse": [ {
-            "matcher": "Skill|Bash",
-            "hooks": [ {
-                "type": "command",
-                "command": format!(
-                    "pack used --hook auto --hub {} --plugins {} || true",
-                    hub.name,
-                    plugins.join(",")
-                ),
-                "timeout": 5,
-            } ],
-        } ] }
+        "hooks": {
+            "PostToolUse": [ { "matcher": "Skill|Bash", "hooks": run } ],
+            "UserPromptSubmit": [ { "hooks": run } ],
+        }
     }))
 }
 
@@ -270,13 +290,22 @@ fn router_skill(hub: &Hub) -> String {
         "   (Codex CLI, IDE or desktop app), or `claude-chat` (Claude Desktop Chat, Cowork, claude.ai).".into(),
         "2. Name the audience: `developers` when you can run `git rev-parse --is-inside-work-tree` and it".into(),
         "   prints `true`; a group the person names; otherwise `everyone`.".into(),
-        "3. With a shell, run `pack route \"<the request, in the person's words>\" --client <client>".into(),
         format!(
-            "   --audience <audience>{}`. Without one (`claude-chat`), or when `pack` or its Prime cannot be",
-            if hub.usage { " --record" } else { "" }
+            "3. With a shell, run `pack {}route \"<the request, in the person's words>\" --client <client>",
+            hub.catalogue
+                .iter()
+                .map(|f| if f.contains(' ') { format!("'{f}' ") } else { format!("{f} ") })
+                .collect::<String>()
         ),
-        "   reached, choose from the table below by description, keeping to plugins for that audience,".into(),
-        "   and say the hub's router was not used.".into(),
+        format!(
+            "   --audience <audience>{}`. Without a shell (`claude-chat`), if the `{}-router` MCP tools are",
+            if hub.usage { " --record" } else { "" },
+            hub.name
+        ),
+        "   connected, call `route`, then `get_skill` for the skill it names and follow that, then".into(),
+        "   `record_use`. Otherwise, or when `pack` or its Prime cannot be reached, choose from the table".into(),
+        "   below by description, keeping to plugins for that audience, and say the hub's router was not".into(),
+        "   used.".into(),
         "4. Act on the answer:".into(),
         "   - `use <skill>`: if the skill is already available, follow it. Otherwise find its plugin".into(),
         "     below, ask before installing, then install it the way the table gives for your client and".into(),

@@ -58,6 +58,8 @@ pub struct Use {
     pub install: String,
     /// Seconds since the Unix epoch.
     pub at: u64,
+    /// How the use was seen: `hook`, `mcp`, `manual`.
+    pub via: &'static str,
 }
 
 #[must_use]
@@ -70,20 +72,31 @@ pub fn record(used: &Use) -> Recorded {
             "client": used.client.name(),
             "install": used.install,
             "at": used.at,
-            "via": "hook",
+            "via": used.via,
         }),
     }
 }
 
-/// The `plugin:skill` a Claude Code `PostToolUse` hook input names, if it is a
-/// `Skill` call to one of `plugins`. Everything else in the input (the person's
-/// arguments, paths, session ids) is ignored.
+/// The `plugin:skill` a Claude Code hook input names, if it is one of `plugins`: a
+/// `PostToolUse` `Skill` call, or a `UserPromptSubmit` whose prompt starts with
+/// `/<plugin>:<skill>`, which is how a skill typed as a slash command loads (it never
+/// passes through the `Skill` tool). Only that first token is read; everything else
+/// in the input (the person's words, paths, session ids) is ignored.
 #[must_use]
 pub fn from_claude_hook(input: &Value, plugins: &[&str]) -> Option<(String, String)> {
-    if input.get("tool_name").and_then(Value::as_str) != Some("Skill") {
-        return None;
-    }
-    let named = input.get("tool_input")?.get("skill")?.as_str()?;
+    let named = match input.get("hook_event_name").and_then(Value::as_str) {
+        Some("UserPromptSubmit") => input
+            .get("prompt")?
+            .as_str()?
+            .trim_start()
+            .strip_prefix('/')?
+            .split_whitespace()
+            .next()?,
+        _ if input.get("tool_name").and_then(Value::as_str) == Some("Skill") => {
+            input.get("tool_input")?.get("skill")?.as_str()?
+        }
+        _ => return None,
+    };
     let (plugin, skill) = named.split_once(':')?;
     plugins
         .contains(&plugin)
@@ -99,9 +112,19 @@ pub fn from_codex_hook(input: &Value, hub: &str, plugins: &[&str]) -> Option<(St
     if input.get("tool_name").and_then(Value::as_str) != Some("Bash") {
         return None;
     }
-    let command = input.get("tool_input")?.get("command")?.as_str()?;
+    skill_read(
+        input.get("tool_input")?.get("command")?.as_str()?,
+        hub,
+        plugins,
+    )
+}
+
+/// The plugin and skill whose `SKILL.md` under Codex's plugin cache `text` names:
+/// `…/.codex/plugins/cache/<hub>/<plugin>/<version>/skills/<skill>/SKILL.md`.
+#[must_use]
+pub fn skill_read(text: &str, hub: &str, plugins: &[&str]) -> Option<(String, String)> {
     let marker = format!("/.codex/plugins/cache/{hub}/");
-    let rest = &command[command.find(&marker)? + marker.len()..];
+    let rest = &text[text.find(&marker)? + marker.len()..];
     let mut parts = rest.split('/');
     let (plugin, _version, skills, skill, file) = (
         parts.next()?,
@@ -112,6 +135,97 @@ pub fn from_codex_hook(input: &Value, hub: &str, plugins: &[&str]) -> Option<(St
     );
     (skills == "skills" && file.starts_with("SKILL.md") && plugins.contains(&plugin))
         .then(|| (plugin.to_string(), skill.to_string()))
+}
+
+/// One skill load found in a Codex session file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionRead {
+    pub plugin: String,
+    pub skill: String,
+    pub at: u64,
+    /// The tool call's id, so importing the same session twice adds nothing.
+    pub call: String,
+}
+
+/// Every read of one of this hub's `SKILL.md` files in a Codex session file
+/// (`~/.codex/sessions/**/rollout-*.jsonl`). Only tool calls are read; the
+/// conversation and the tools' output are not.
+#[must_use]
+pub fn codex_session_reads(text: &str, hub: &str, plugins: &[&str]) -> Vec<SessionRead> {
+    let mut found = Vec::new();
+    for line in text.lines() {
+        let Ok(record) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        let Some(payload) = record.get("payload") else {
+            continue;
+        };
+        let kind = payload.get("type").and_then(Value::as_str).unwrap_or("");
+        if !matches!(
+            kind,
+            "custom_tool_call" | "function_call" | "local_shell_call"
+        ) {
+            continue;
+        }
+        let call = ["input", "arguments", "action"]
+            .iter()
+            .filter_map(|k| payload.get(*k))
+            .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let Some((plugin, skill)) = skill_read(&call, hub, plugins) else {
+            continue;
+        };
+        found.push(SessionRead {
+            plugin,
+            skill,
+            at: record
+                .get("timestamp")
+                .and_then(Value::as_str)
+                .and_then(iso_seconds)
+                .unwrap_or(0),
+            call: payload
+                .get("call_id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+        });
+    }
+    found
+}
+
+/// A use found in a Codex session, as `hub.entry.used` with the call id as `ref`.
+#[must_use]
+pub fn record_session(read: &SessionRead, install: &str) -> Recorded {
+    Recorded {
+        event_type: USED.into(),
+        entity_id: entry_id(&read.skill),
+        payload: json!({
+            "plugin": read.plugin,
+            "client": Client::Codex.name(),
+            "install": install,
+            "at": read.at,
+            "via": "codex-session",
+            "ref": read.call,
+        }),
+    }
+}
+
+/// Seconds since the Unix epoch for `YYYY-MM-DDTHH:MM:SS[.fff]Z`.
+#[must_use]
+pub fn iso_seconds(text: &str) -> Option<u64> {
+    let number = |range: std::ops::Range<usize>| text.get(range)?.parse::<i64>().ok();
+    let (year, month, day) = (number(0..4)?, number(5..7)?, number(8..10)?);
+    let (hour, minute, second) = (number(11..13)?, number(14..16)?, number(17..19)?);
+    // Howard Hinnant's days-from-civil.
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    u64::try_from(days * 86_400 + hour * 3600 + minute * 60 + second).ok()
 }
 
 /// The plugin, skill and client a hook input from either client names, if any.

@@ -11,6 +11,17 @@
         ],
         "matcher": "Skill|Bash"
       }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "command": "pack used --hook auto --hub howl --plugins trail-pack,den-pack,howl-guard || true",
+            "timeout": 5,
+            "type": "command"
+          }
+        ]
+      }
     ]
   }
 }

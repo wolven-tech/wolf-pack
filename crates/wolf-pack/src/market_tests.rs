@@ -87,7 +87,22 @@ fn the_usage_hook_ships_only_when_the_hub_asks_for_it() {
         post["hooks"][0]["command"],
         "pack used --hook auto --hub howl --plugins trail-pack,den-pack,howl-guard || true"
     );
+    assert_eq!(
+        hooks["hooks"]["UserPromptSubmit"][0]["hooks"], post["hooks"],
+        "a skill typed as a slash command never reaches the Skill tool"
+    );
     assert!(files["howl-router/skills/howl/SKILL.md"].contains("--audience <audience> --record`"));
+}
+
+#[test]
+fn the_router_reads_the_catalogue_hub_json_names() {
+    let mut hub = hub();
+    assert!(generate(&hub)["howl-router/skills/howl/SKILL.md"].contains("run `pack route \""));
+    hub.catalogue = vec!["--store".into(), "/srv/howl store".into()];
+    assert!(
+        generate(&hub)["howl-router/skills/howl/SKILL.md"]
+            .contains("run `pack --store '/srv/howl store' route \"")
+    );
 }
 
 #[test]
