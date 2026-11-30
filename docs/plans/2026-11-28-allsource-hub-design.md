@@ -124,8 +124,8 @@ not identify the user.
 2. **Tenancy.** One AllSource tenant per hub, or one per organisation with hubs inside it?
 3. **Comments.** Native events, or keep comments where people already talk (GitHub, Slack) and
    reference them?
-4. **Identity for `skill.used`.** Per-user streams need a user id the client hook can see without
-   collecting more than name and time.
+4. **Identity for `skill.used`.** Decided 2026-11-30: a pseudonymous install id; usage is off
+   unless a hub opts in. Shape: [2026-11-30-usage-stream-design.md](2026-11-30-usage-stream-design.md).
 5. **Prime single writer.** Decided 2026-11-29: one Prime in `--mode http` with a data directory of
    its own is the writer; for now it runs locally, later it syncs to a wolven-tech tenant.
 
@@ -143,6 +143,6 @@ Classified by confidence, not size (rock: bet it; sand: shape first; water: spik
 | Router skill shipped in each client's marketplace, calling `pack route` | rock | |
 | Thresholds re-measured on a catalogue of real size | sand | a real source imported and reviewed |
 | Sync to a hosted tenant | rock | a wolven-tech tenant and its key in 1Password |
-| Usage stream and context-hygiene report | sand | open question 4 |
+| Usage stream and context-hygiene report | shaped: rock except capture hooks (Claude Code sand, Codex water) | the capture spikes in [the shape](2026-11-30-usage-stream-design.md) |
 | Browse and curate UI | decided: none | |
 | Notion catalogue import | sand | one export to test against |
