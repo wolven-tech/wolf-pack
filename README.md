@@ -8,7 +8,7 @@ and people it is for, with every step an event in AllSource.
 
 [![Rust](https://img.shields.io/badge/Rust-2024-000000?logo=rust&logoColor=white)](rust-toolchain.toml)
 [![MSRV](https://img.shields.io/badge/MSRV-1.97.1-informational)](rust-toolchain.toml)
-[![license](https://img.shields.io/badge/license-proprietary-lightgrey)](LICENSE)
+[![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![AllSource Core](https://img.shields.io/badge/AllSource_Core-0.30.2-FF6B35)](https://github.com/all-source-os/all-source)
 [![AllSource Prime](https://img.shields.io/badge/AllSource_Prime-0.30.2-FF6B35)](https://github.com/all-source-os/all-source)
 
@@ -193,4 +193,4 @@ The screenshots are recorded from real runs by `task screens:route`, `task scree
 
 ## License
 
-Proprietary. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE).

@@ -4,7 +4,7 @@ members = ["crates/wolf-pack"]
 
 [workspace.package]
 edition = "2024"
-license = "UNLICENSED"
+license = "MIT"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
